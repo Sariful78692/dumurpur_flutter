@@ -3,6 +3,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
@@ -12,6 +13,7 @@ const emerald = Color(0xFF075B43);
 const deepGreen = Color(0xFF064735);
 const gold = Color(0xFFD4AF37);
 const background = Color(0xFFF8FAF7);
+bool firebaseReady = false;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +21,7 @@ Future<void> main() async {
   // network access is unavailable during local UI development.
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    firebaseReady = true;
     await _setupNotifications();
   } catch (error) {
     debugPrint('Firebase initialization skipped: $error');
@@ -32,6 +35,14 @@ Future<void> _setupNotifications() async {
   final messaging = FirebaseMessaging.instance;
   await messaging.requestPermission(alert: true, badge: true, sound: true);
   await messaging.subscribeToTopic('darbar_updates');
+  final tts = FlutterTts();
+  await tts.setLanguage('bn-BD');
+  await tts.setSpeechRate(0.48);
+  FirebaseMessaging.onMessage.listen((message) async {
+    final title = message.notification?.title ?? message.data['title']?.toString() ?? 'নতুন আপডেট';
+    final body = message.notification?.body ?? message.data['body']?.toString() ?? '';
+    await tts.speak('$title. $body');
+  });
   final token = await messaging.getToken();
   if (token != null) {
     await FirebaseFirestore.instance.collection('notification_tokens').doc(token).set({
@@ -98,8 +109,13 @@ class _DarbarAppState extends State<DarbarApp> {
       fontFamily: 'Noto Sans Bengali',
       cardTheme: CardThemeData(color: Colors.white, elevation: 0, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)))),
-    darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark, colorScheme: ColorScheme.fromSeed(seedColor: emerald, brightness: Brightness.dark),
-      cardTheme: CardThemeData(color: const Color(0xFF17362D), elevation: 0, margin: EdgeInsets.zero,
+    darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4FD1A1), brightness: Brightness.dark).copyWith(
+        primary: const Color(0xFF8DE0C2), secondary: gold, onSurface: const Color(0xFFF1F7F4),
+      ),
+      textTheme: Typography.whiteMountainView.apply(bodyColor: const Color(0xFFF1F7F4), displayColor: const Color(0xFFF1F7F4)),
+      iconTheme: const IconThemeData(color: Color(0xFF8DE0C2)),
+      cardTheme: CardThemeData(color: const Color(0xFF163D32), elevation: 0, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)))),
     themeMode: themeMode,
     routes: {...appRoutes(), AppRoutes.settings: (_) => ThemeSettingsScreen(themeMode: themeMode, onThemeModeChanged: setThemeMode, language: language, onLanguageChanged: setLanguage)},
@@ -157,7 +173,7 @@ class _DashboardState extends State<Dashboard> {
       Feature(Icons.music_note, 'গজল', route: AppRoutes.gazal),
       Feature(Icons.public, 'লিংক', route: AppRoutes.links),
     ]);
-  Widget _quote() => Card(
+  Widget _quote() => Builder(builder: (context) => Card(
     child: Padding(
       padding: const EdgeInsets.all(20),
       child: Row(
@@ -166,11 +182,11 @@ class _DashboardState extends State<Dashboard> {
           const Icon(Icons.format_quote, color: gold, size: 30),
           const SizedBox(width: 10),
           Expanded(child: Text('আল্লাহর স্মরণেই অন্তরের প্রকৃত প্রশান্তি নিহিত।',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: deepGreen))),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen))),
         ],
       ),
     ),
-  );
+  ));
   String _date() {
     final d = DateTime.now();
     final value = '${d.day}/${d.month}/${d.year}';
@@ -188,7 +204,7 @@ class Header extends StatelessWidget {
   const Header(this.title, this.action, {super.key}); final String title; final String? action;
   @override Widget build(BuildContext c) => Row(children: [
     Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(c).textTheme.titleLarge)),
-    if (action != null) ...[const SizedBox(width: 8), Text(action!, style: const TextStyle(color: emerald, fontWeight: FontWeight.w700))]
+    if (action != null) ...[const SizedBox(width: 8), Text(action!, style: TextStyle(color: Theme.of(c).brightness == Brightness.dark ? const Color(0xFF8DE0C2) : emerald, fontWeight: FontWeight.w700))]
   ]);
 }
 class Feature extends StatelessWidget {
@@ -199,6 +215,9 @@ class Feature extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final labelColor = dark ? const Color(0xFFF1F7F4) : deepGreen;
+    final iconColor = dark ? const Color(0xFF8DE0C2) : emerald;
     return Card(
       elevation: 1,
       shadowColor: emerald.withAlpha(35),
@@ -211,9 +230,9 @@ class Feature extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(width: 34, height: 34, decoration: BoxDecoration(color: const Color(0x12075B43), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: emerald, size: 20)),
+              Container(width: 34, height: 34, decoration: BoxDecoration(color: dark ? const Color(0x268DE0C2) : const Color(0x12075B43), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: iconColor, size: 20)),
               const SizedBox(height: 4),
-              Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, height: 1.1, fontWeight: FontWeight.w700, color: deepGreen)),
+              Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, height: 1.1, fontWeight: FontWeight.w700, color: labelColor)),
             ],
           ),
         ),
@@ -224,23 +243,27 @@ class Feature extends StatelessWidget {
 class PrayerCard extends StatelessWidget {
   const PrayerCard({super.key});
   @override Widget build(BuildContext c) => Card(child: Padding(padding: const EdgeInsets.all(14), child: Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: 14, spacing: 12,
-    children: const [Prayer('ফজর', '05:00 AM'), Prayer('যোহর', '01:15 PM'), Prayer('আসর', '04:30 PM'), Prayer('মাগরিব', '06:05 PM')])));
+    children: const [Prayer('ফজর', '05:00 AM'), Prayer('যোহর', '01:15 PM'), Prayer('আসর', '04:30 PM'), Prayer('মাগরিব', '06:05 PM'), Prayer('এশা', '07:30 PM')])));
 }
 class Prayer extends StatelessWidget {
   const Prayer(this.name, this.time, {super.key}); final String name; final String time;
-  @override Widget build(BuildContext c) => Column(children: [const Icon(Icons.wb_sunny_outlined, size: 20, color: gold), const SizedBox(height: 6),
-    Text(name, style: const TextStyle(fontSize: 12, color: deepGreen, fontWeight: FontWeight.w700)), Text(time, style: const TextStyle(fontSize: 10, color: Colors.grey))]);
+  @override Widget build(BuildContext c) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    return Column(children: [const Icon(Icons.wb_sunny_outlined, size: 20, color: gold), const SizedBox(height: 6),
+      Text(name, style: TextStyle(fontSize: 12, color: dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w700)), Text(time, style: TextStyle(fontSize: 10, color: dark ? Colors.white70 : Colors.grey))]);
+  }
 }
 class FirebaseNotice extends StatelessWidget {
   const FirebaseNotice({required this.language, super.key});
   final Language language;
   @override Widget build(BuildContext context) => FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    future: FirebaseFirestore.instance.collection('notices').limit(1).get(),
+    future: firebaseReady ? FirebaseFirestore.instance.collection('notices').limit(1).get() : null,
     builder: (context, snapshot) {
       final data = snapshot.data?.docs.isNotEmpty == true ? snapshot.data!.docs.first.data() : <String, dynamic>{};
       final title = (data['title'] ?? data['name'] ?? '').toString().trim();
       final shown = title.isEmpty ? (language == Language.english ? 'No notice available' : 'কোনো নোটিশ পাওয়া যায়নি') : title;
-      return Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), leading: const CircleAvatar(backgroundColor: Color(0x1AD4AF37), child: Icon(Icons.campaign_outlined, color: gold)), title: Text(shown, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, color: deepGreen)), subtitle: data['date'] == null ? null : Text(data['date'].toString()), trailing: const Icon(Icons.chevron_right, color: emerald), onTap: title.isEmpty ? null : () => Navigator.pushNamed(context, AppRoutes.notices)));
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), leading: const CircleAvatar(backgroundColor: Color(0x1AD4AF37), child: Icon(Icons.campaign_outlined, color: gold)), title: Text(shown, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: dark ? const Color(0xFFF1F7F4) : deepGreen)), subtitle: data['date'] == null ? null : Text(data['date'].toString()), trailing: Icon(Icons.chevron_right, color: dark ? const Color(0xFF8DE0C2) : emerald), onTap: title.isEmpty ? null : () => Navigator.pushNamed(context, AppRoutes.notices)));
     });
 }
 

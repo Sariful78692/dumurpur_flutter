@@ -5,6 +5,15 @@ const { getMessaging } = require('firebase-admin/messaging');
 
 initializeApp();
 
+exports.notifyNewLibraryBook = onDocumentCreated('library/{bookId}', (event) =>
+  publishNotification(event, 'library', 'নতুন বই প্রকাশিত হয়েছে'));
+
+exports.notifyNewNotice = onDocumentCreated('notices/{noticeId}', (event) =>
+  publishNotification(event, 'notice', 'নতুন নোটিশ প্রকাশিত হয়েছে'));
+
+exports.notifyNewContact = onDocumentCreated('contacts/{contactId}', (event) =>
+  publishNotification(event, 'contact', 'নতুন যোগাযোগ তথ্য প্রকাশিত হয়েছে'));
+
 async function publishNotification(event, type, title) {
   const data = event.data.data();
   const body = data.title || data.name || data.description || 'নতুন content প্রকাশিত হয়েছে';

@@ -1,4 +1,4 @@
-package com.example.dumurpur_darbar_flutter
+package com.dumurpurdarbarsharif
 
 import io.flutter.embedding.android.FlutterActivity
 
