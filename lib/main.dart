@@ -378,7 +378,7 @@ class _DashboardState extends State<Dashboard> {
                 const SizedBox(height: 12),
                 const PrayerCard(),
                 const SizedBox(height: 24),
-                const RamadanChartCard(),
+                RamadanChartCard(language: widget.language),
                 const SizedBox(height: 24),
                 Header(s.latest, s.all),
                 const SizedBox(height: 12),
@@ -719,25 +719,27 @@ class PrayerCard extends StatefulWidget {
 }
 
 class RamadanChartScreen extends StatelessWidget {
-  const RamadanChartScreen({super.key});
+  const RamadanChartScreen({required this.language, super.key});
+  final Language language;
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          title: const Text('Ramadan Chart'),
+          title: Text(language == Language.bengali ? 'রমজান চার্ট - ২০২৭' : 'Ramadan Chart'),
           leading: const BackButton(),
         ),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-          children: const [
-            RamadanChartCard(openDetails: false, initiallyExpanded: true),
+          children: [
+            RamadanChartCard(language: language, openDetails: false, initiallyExpanded: true),
           ],
         ),
       );
 }
 
 class RamadanChartCard extends StatefulWidget {
-  const RamadanChartCard({this.openDetails = true, this.initiallyExpanded = false, super.key});
+  const RamadanChartCard({required this.language, this.openDetails = true, this.initiallyExpanded = false, super.key});
+  final Language language;
   final bool openDetails;
   final bool initiallyExpanded;
   @override State<RamadanChartCard> createState() => _RamadanChartCardState();
@@ -813,7 +815,7 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
       child: Column(children: [
         InkWell(
           onTap: widget.openDetails
-              ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RamadanChartScreen()))
+              ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => RamadanChartScreen(language: widget.language)))
               : () => setState(() => expanded = !expanded),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -823,7 +825,7 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
             child: Row(children: [
               const Icon(Icons.nightlight_round, color: gold),
               const SizedBox(width: 10),
-              Expanded(child: Text('Ramadan Chart - $year', style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
+              Expanded(child: Text(widget.language == Language.bengali ? 'রমজান চার্ট - ২০২৭' : 'Ramadan Chart - $year', style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
               const Icon(Icons.chevron_right, color: Colors.white),
             ]),
           ),
@@ -837,10 +839,10 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
     final today = DateTime.now();
     final headerStyle = TextStyle(color: dark ? Colors.white : deepGreen, fontSize: 11, fontWeight: FontWeight.w800);
     final cellStyle = TextStyle(color: dark ? Colors.white70 : Colors.black87, fontSize: 10, fontWeight: FontWeight.w600);
-    final columns = ['Day', 'Date', 'Islamic date', 'Suhoor', 'Sunrise', 'Dhuhr', 'Asr', 'Iftar', 'Isha'];
+    final columns = ['Day', 'Date', 'Islamic date', 'Shehri', 'Iftar'];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: SizedBox(width: 720, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: SizedBox(width: 392, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (loading) const LinearProgressIndicator(color: gold),
         Container(color: gold.withAlpha(45), child: Row(children: [for (final value in columns) _cell(value, headerStyle, width: value == 'Islamic date' ? 112 : 70)])),
         for (var day = 1; day <= 30; day++)
@@ -862,11 +864,7 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
               _cell('${_start.add(Duration(days: day - 1)).day.toString().padLeft(2, '0')}/${_start.add(Duration(days: day - 1)).month.toString().padLeft(2, '0')}', cellStyle),
               _cell('$day Ramadan ${year == 2027 ? 1448 : 1449}', cellStyle, width: 112),
               _cell(_apiOrFallback(day, 'Fajr', 293, -1), cellStyle),
-              _cell(_apiOrFallback(day, 'Sunrise', 371, -1), cellStyle),
-              _cell(_apiOrFallback(day, 'Dhuhr', 711, -1), cellStyle),
-              _cell(_apiOrFallback(day, 'Asr', 952, 1), cellStyle),
               _cell(_apiOrFallback(day, 'Maghrib', 1049, 1), cellStyle),
-              _cell(_apiOrFallback(day, 'Isha', 1125, 1), cellStyle),
             ]),
           ),
         Padding(padding: const EdgeInsets.all(10), child: Text('★ 27th Ramadan: Laylat al-Qadr • Dates may vary by local moon sighting.', style: TextStyle(color: dark ? Colors.white60 : Colors.grey, fontSize: 10))),
