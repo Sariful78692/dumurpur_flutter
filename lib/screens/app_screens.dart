@@ -453,6 +453,7 @@ class _BaniScreenState extends State<BaniScreen> {
   bool loading = true;
   String query = '';
   double fontSize = 16;
+  String? expandedAuthor;
   @override void initState() { super.initState(); _load(); }
   Future<void> _load() async {
     try {
@@ -479,7 +480,13 @@ class _BaniScreenState extends State<BaniScreen> {
         const SizedBox(height: 16),
         if (loading) const Center(child: CircularProgressIndicator(color: gold)),
         if (!loading && visible.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('কোনো বাণী পাওয়া যায়নি'))),
-        for (final group in grouped.entries) _AuthorGroup(author: group.key, items: group.value, fontSize: fontSize),
+        for (final group in grouped.entries) _AuthorGroup(
+          author: group.key,
+          items: group.value,
+          fontSize: fontSize,
+          expanded: expandedAuthor == group.key,
+          onToggle: () => setState(() => expandedAuthor = expandedAuthor == group.key ? null : group.key),
+        ),
         for (final item in const <Map<String, dynamic>>[]) Card(margin: const EdgeInsets.only(bottom: 14), child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(item['title']?.toString() ?? 'বাণী', style: const TextStyle(color: deepGreen, fontWeight: FontWeight.w800, fontSize: 17)),
           const SizedBox(height: 10), Text(item['bani']?.toString() ?? item['description']?.toString() ?? '', style: TextStyle(fontSize: fontSize, height: 1.6)),
@@ -494,42 +501,39 @@ class _BaniScreenState extends State<BaniScreen> {
   }
 }
 
-class _AuthorGroup extends StatefulWidget {
-  const _AuthorGroup({required this.author, required this.items, required this.fontSize});
+class _AuthorGroup extends StatelessWidget {
+  const _AuthorGroup({required this.author, required this.items, required this.fontSize, required this.expanded, required this.onToggle});
   final String author;
   final List<Map<String, dynamic>> items;
   final double fontSize;
-  @override State<_AuthorGroup> createState() => _AuthorGroupState();
-}
-
-class _AuthorGroupState extends State<_AuthorGroup> {
-  bool expanded = false;
+  final bool expanded;
+  final VoidCallback onToggle;
   @override Widget build(BuildContext context) => Card(
     margin: const EdgeInsets.only(bottom: 14),
     child: InkWell(
       borderRadius: BorderRadius.circular(20),
-      onTap: () => setState(() => expanded = !expanded),
+      onTap: onToggle,
       child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          if (widget.items.isNotEmpty && _hasImage(widget.items.first)) ...[
-            _baniImage(widget.items.first, width: 58, height: 58),
+          if (items.isNotEmpty && _hasImage(items.first)) ...[
+            _baniImage(items.first, width: 58, height: 58),
             const SizedBox(width: 10),
           ] else ...[
             const Icon(Icons.person_outline, color: gold),
             const SizedBox(width: 10),
           ],
-          Expanded(child: Text(cleanDisplayName(widget.author), style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w800, fontSize: 17))),
-          VoiceButton(text: '${widget.author} ${widget.items.map((item) => item['title'] ?? item['bani'] ?? item['description'] ?? '').join('. ')}'),
+          Expanded(child: Text(cleanDisplayName(author), style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w800, fontSize: 17))),
+          VoiceButton(text: '$author ${items.map((item) => item['title'] ?? item['bani'] ?? item['description'] ?? '').join('. ')}'),
           Icon(expanded ? Icons.expand_less : Icons.expand_more, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF8DE0C2) : emerald),
         ]),
-        if (expanded) ...widget.items.map((item) => Padding(
+        if (expanded) ...items.map((item) => Padding(
           padding: const EdgeInsets.only(top: 16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(item['title']?.toString() ?? 'বাণী', style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFFD54F) : emerald, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             VoiceButton(text: '${item['title'] ?? ''}. ${item['bani'] ?? item['description'] ?? ''}'),
             const SizedBox(height: 6),
-            Text(item['bani']?.toString() ?? item['description']?.toString() ?? '', textAlign: TextAlign.justify, style: TextStyle(fontSize: widget.fontSize, height: 1.6)),
+            Text(item['bani']?.toString() ?? item['description']?.toString() ?? '', textAlign: TextAlign.justify, style: TextStyle(fontSize: fontSize, height: 1.6)),
           ]),
         )),
       ])),
@@ -569,7 +573,7 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   double fontSize = 15;
   String? selectedJiboniName;
   Map<String, dynamic>? selectedJiboniItem;
-  Map<String, dynamic>? selectedNamazItem;
+  String? selectedNamazTitle;
 
   @override
   void initState() {
@@ -627,15 +631,33 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   Widget build(BuildContext context) {
     final filtered = items.where((item) => query.isEmpty || item.values.join(' ').toLowerCase().contains(query)).toList();
     final visible = filtered;
-    return Scaffold(
+    return PopScope(
+      canPop: (widget.collectionName != 'jiboni' && widget.collectionName != 'namaz_shiksha' && widget.collectionName != 'namazShiksha') ||
+          (selectedJiboniName == null && selectedJiboniItem == null && selectedNamazTitle == null),
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (widget.collectionName == 'namaz_shiksha' || widget.collectionName == 'namazShiksha') {
+          if (selectedNamazTitle != null) setState(() => selectedNamazTitle = null);
+          return;
+        }
+        if (widget.collectionName != 'jiboni') return;
+        if (selectedJiboniItem != null) {
+          setState(() => selectedJiboniItem = null);
+        } else if (selectedJiboniName != null) {
+          setState(() => selectedJiboniName = null);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(title: Text(widget.title), leading: const BackButton()),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            TextField(onChanged: (value) => setState(() => query = value.toLowerCase()), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'খুঁজুন')),
-            const SizedBox(height: 16),
+            if (widget.collectionName != 'jiboni' || (selectedJiboniName == null && selectedJiboniItem == null)) ...[
+              TextField(onChanged: (value) => setState(() => query = value.toLowerCase()), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'খুঁজুন')),
+              const SizedBox(height: 16),
+            ],
             if (loading) const Center(child: Padding(padding: EdgeInsets.all(28), child: CircularProgressIndicator(color: gold))),
             if (!loading && visible.isEmpty) _state(error == null ? 'কোনো তথ্য পাওয়া যায়নি' : 'তথ্য লোড করা যায়নি'),
              if (widget.collectionName == 'jiboni') _jiboniView(context, visible),
@@ -649,6 +671,7 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
         const SizedBox(width: 8),
         FloatingActionButton.small(heroTag: 'content-plus', onPressed: () => setState(() => fontSize = fontSize >= 24 ? 24 : fontSize + 1), child: const Icon(Icons.add)),
       ]),
+      ),
     );
   }
 
@@ -685,14 +708,18 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   }
 
   Widget _jiboniCard(BuildContext context, Map<String, dynamic> item) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final name = cleanDisplayName(item['authorName'] ?? item['author'] ?? item['writer'] ?? item['name'] ?? 'নাম নেই');
     final title = cleanDisplayName(item['title'] ?? item['label'] ?? 'শিরোনাম নেই');
     final nameCard = selectedJiboniName == null;
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: dark ? Colors.transparent : const Color(0xFF9AD9B8), width: 1.2)),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
-        onTap: () => _openDetail(context, item),
+        onTap: () => nameCard
+            ? setState(() => selectedJiboniName = name)
+            : setState(() => selectedJiboniItem = item),
         child: Padding(padding: const EdgeInsets.all(18), child: Row(children: [
           _contentImage(item), const SizedBox(width: 12),
           Expanded(child: Text(nameCard ? name : title, style: TextStyle(
@@ -710,8 +737,7 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
       final title = cleanDisplayName(item['title'] ?? item['label'] ?? 'জীবনী');
       final content = _content(item);
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextButton.icon(onPressed: () => setState(() => selectedJiboniItem = null), icon: const Icon(Icons.arrow_back), label: Text(selectedJiboniName ?? 'ফিরে যান')),
-        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Card(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: Theme.of(context).brightness == Brightness.dark ? Colors.transparent : const Color(0xFF9AD9B8), width: 1.2)), child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontSize: 20, fontWeight: FontWeight.w800))),
             VoiceButton(text: '$title. $content'),
@@ -724,7 +750,6 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
     if (selectedJiboniName != null) {
       final entries = filtered.where((item) => cleanDisplayName(item['authorName'] ?? item['author'] ?? item['writer'] ?? item['name']) == selectedJiboniName).toList();
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextButton.icon(onPressed: () => setState(() => selectedJiboniName = null), icon: const Icon(Icons.arrow_back), label: const Text('সব নাম')),
         Text(selectedJiboniName!, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontWeight: FontWeight.w800)),
         const SizedBox(height: 10), for (final item in entries) _jiboniCard(context, item),
       ]);
@@ -739,30 +764,38 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   }
 
   Widget _namazView(BuildContext context, List<Map<String, dynamic>> items) {
-    if (selectedNamazItem != null) {
-      final item = selectedNamazItem!;
-      final title = cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'নামাজ শিক্ষা');
-      final content = _content(item);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    if (selectedNamazTitle != null) {
+      final entries = items.where((item) => cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'নামাজ শিক্ষা') == selectedNamazTitle).toList();
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back), label: const Text('সব শিরোনাম')),
-        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextButton.icon(onPressed: () => setState(() => selectedNamazTitle = null), icon: const Icon(Icons.arrow_back), label: const Text('সব শিরোনাম')),
+        Card(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: dark ? Colors.transparent : const Color(0xFF9AD9B8), width: 1.2)), child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontSize: 20, fontWeight: FontWeight.w800))),
-            VoiceButton(text: '$title. $content'),
+            Expanded(child: Text(selectedNamazTitle!, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontSize: 20, fontWeight: FontWeight.w800))),
+            VoiceButton(text: '$selectedNamazTitle. ${entries.map(_content).where((content) => content.isNotEmpty).join('. ')}'),
           ]),
           const Divider(height: 28),
-          Text(content, textAlign: TextAlign.justify, style: TextStyle(fontSize: fontSize, height: 1.65)),
+          for (var index = 0; index < entries.length; index++) ...[
+            if (index > 0) const Divider(height: 28),
+            Text(_content(entries[index]), textAlign: TextAlign.justify, style: TextStyle(fontSize: fontSize, height: 1.65)),
+          ],
         ]))),
       ]);
     }
-    return Column(children: [for (final item in items) Card(
+    final grouped = <String, Map<String, dynamic>>{};
+    for (final item in items) {
+      final title = cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'নামাজ শিক্ষা');
+      grouped.putIfAbsent(title, () => {'title': title});
+    }
+    return Column(children: [for (final item in grouped.values) Card(
       margin: const EdgeInsets.only(bottom: 14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: dark ? Colors.transparent : const Color(0xFF9AD9B8), width: 1.2)),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
         leading: const Icon(Icons.self_improvement, color: gold),
-        title: Text(cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'নামাজ শিক্ষা'), style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontWeight: FontWeight.w800)),
+        title: Text(item['title'] as String, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontWeight: FontWeight.w800)),
         trailing: const Icon(Icons.chevron_right, color: gold),
-        onTap: () => _openDetail(context, item),
+        onTap: () => setState(() => selectedNamazTitle = item['title'] as String),
       ),
     )]);
   }
