@@ -1,11 +1,19 @@
 // ignore_for_file: deprecated_member_use, unused_element
 
 import 'package:firebase_core/firebase_core.dart';
+
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:http/http.dart' as http;
+
 import 'firebase_options.dart';
 import 'screens/app_screens.dart';
 
@@ -20,15 +28,84 @@ Future<void> main() async {
   // Keep the dashboard visible even when Firebase Web configuration or
   // network access is unavailable during local UI development.
   try {
-    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    // Do not keep the native splash screen waiting on Firebase/network setup.
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
     firebaseReady = true;
-    await _setupNotifications();
+    unawaited(_recordAppInstall());
+    // Keep Firestore data available when the device goes offline after the
+    // first successful load.
+    try {
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+      );
+    } catch (error) {
+      debugPrint('Offline Firestore cache setup skipped: $error');
+    }
+    // Notification permission/token setup must not hold the app on the
+    // native splash screen. It can finish in the background after launch.
+    if (!kIsWeb) unawaited(_setupNotificationsSafely());
   } catch (error) {
     debugPrint('Firebase initialization skipped: $error');
   }
   final prefs = await SharedPreferences.getInstance();
-  final language = prefs.getString('language') == 'en' ? Language.english : Language.bengali;
+  final language = prefs.getString('language') == 'en'
+      ? Language.english
+      : Language.bengali;
   runApp(DarbarApp(prefs: prefs, initialLanguage: language));
+}
+
+Future<void> _recordAppInstall() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    var installId = prefs.getString('app_install_id');
+    if (installId == null || installId.isEmpty) {
+      installId =
+          '${DateTime.now().microsecondsSinceEpoch}_${Object().hashCode}';
+      await prefs.setString('app_install_id', installId);
+    }
+    final platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
+    final deviceInfo = DeviceInfoPlugin();
+    String model = 'Unknown device';
+    String os = platform;
+    if (kIsWeb) {
+      final info = await deviceInfo.webBrowserInfo;
+      model = info.browserName.name;
+      os = info.platform ?? 'web';
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      final info = await deviceInfo.androidInfo;
+      model = '${info.manufacturer} ${info.model}'.trim();
+      os = 'Android ${info.version.release}';
+    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final info = await deviceInfo.iosInfo;
+      model = info.utsname.machine;
+      os = '${info.systemName} ${info.systemVersion}';
+    }
+    await FirebaseFirestore.instance
+        .collection('app_installs')
+        .doc(installId)
+        .set({
+          'deviceId': installId,
+          'platform': platform,
+          'device': kIsWeb ? 'Web browser' : platform,
+          'model': model,
+          'os': os,
+          'phone': '',
+          'installedAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+  } catch (error) {
+    debugPrint('Install analytics skipped: $error');
+  }
+}
+
+Future<void> _setupNotificationsSafely() async {
+  try {
+    await _setupNotifications();
+  } catch (error) {
+    debugPrint('Notification setup skipped: $error');
+  }
 }
 
 Future<void> _setupNotifications() async {
@@ -39,33 +116,46 @@ Future<void> _setupNotifications() async {
   await tts.setLanguage('bn-BD');
   await tts.setSpeechRate(0.48);
   FirebaseMessaging.onMessage.listen((message) async {
-    final title = message.notification?.title ?? message.data['title']?.toString() ?? 'নতুন আপডেট';
-    final body = message.notification?.body ?? message.data['body']?.toString() ?? '';
+    final title =
+        message.notification?.title ??
+        message.data['title']?.toString() ??
+        'নতুন আপডেট';
+    final body =
+        message.notification?.body ?? message.data['body']?.toString() ?? '';
     await tts.speak('$title. $body');
   });
   final token = await messaging.getToken();
   if (token != null) {
-    await FirebaseFirestore.instance.collection('notification_tokens').doc(token).set({
-      'token': token,
-      'updatedAt': FieldValue.serverTimestamp(),
-      'platform': 'flutter',
-    });
+    await FirebaseFirestore.instance
+        .collection('notification_tokens')
+        .doc(token)
+        .set({
+          'token': token,
+          'updatedAt': FieldValue.serverTimestamp(),
+          'platform': 'flutter',
+        });
   }
 }
 
 enum Language { bengali, english }
 
+Language appLanguage = Language.bengali;
+
 class Strings {
   const Strings(this.language);
   final Language language;
   bool get en => language == Language.english;
-  String get name => en ? 'Dumurpur Chistiya Nizamiya Darbar Sharif' : 'ডুমুরপুর চিশতীয়া নিজামিয়া দরবার শরীফ';
+  String get name => en
+      ? 'Dumurpur Chistiya Nizamiya Darbar Sharif'
+      : 'ডুমুরপুর চিশতীয়া নিজামিয়া দরবার শরীফ';
   String get home => en ? 'Home' : 'হোম';
   String get library => en ? 'Library' : 'লাইব্রেরি';
   String get notices => en ? 'Notices' : 'নোটিশ';
   String get settings => en ? 'Settings' : 'সেটিংস';
   String get welcome => en ? 'Assalamu Alaikum' : 'আসসালামু আলাইকুম';
-  String get subtitle => en ? 'Welcome to the spiritual home of peace and guidance.' : 'শান্তি ও হেদায়েতের আধ্যাত্মিক ঠিকানায় আপনাকে স্বাগতম।';
+  String get subtitle => en
+      ? 'Welcome to the spiritual home of peace and guidance.'
+      : 'শান্তি ও হেদায়েতের আধ্যাত্মিক ঠিকানায় আপনাকে স্বাগতম।';
   String get today => en ? "Today's highlights" : 'আজকের বিশেষ আয়োজন';
   String get prayers => en ? 'Prayer Times' : 'নামাজের সময়';
   String get latest => en ? 'Latest Notices' : 'সর্বশেষ নোটিশ';
@@ -75,14 +165,25 @@ class Strings {
 }
 
 class DarbarApp extends StatefulWidget {
-  const DarbarApp({required this.prefs, required this.initialLanguage, super.key});
+  const DarbarApp({
+    required this.prefs,
+    required this.initialLanguage,
+    super.key,
+  });
   final SharedPreferences prefs;
   final Language initialLanguage;
-  @override State<DarbarApp> createState() => _DarbarAppState();
+  @override
+  State<DarbarApp> createState() => _DarbarAppState();
 }
+
 class _DarbarAppState extends State<DarbarApp> {
   late Language language = widget.initialLanguage;
   late ThemeMode themeMode = _readThemeMode();
+  @override
+  void initState() {
+    super.initState();
+    appLanguage = widget.initialLanguage;
+  }
 
   ThemeMode _readThemeMode() {
     switch (widget.prefs.getString('theme_mode')) {
@@ -94,99 +195,404 @@ class _DarbarAppState extends State<DarbarApp> {
         return ThemeMode.system;
     }
   }
+
   void setLanguage(Language value) {
-    setState(() => language = value);
+    setState(() {
+      language = value;
+      appLanguage = value;
+    });
     widget.prefs.setString('language', value == Language.english ? 'en' : 'bn');
   }
+
   void setThemeMode(ThemeMode value) {
     setState(() => themeMode = value);
     widget.prefs.setString('theme_mode', value.name);
   }
-  @override Widget build(BuildContext context) => MaterialApp(
-    title: 'Dumurpur Darbar Sharif', debugShowCheckedModeBanner: false,
-    theme: ThemeData(useMaterial3: true, scaffoldBackgroundColor: background,
-      colorScheme: ColorScheme.fromSeed(seedColor: emerald).copyWith(primary: emerald, secondary: gold),
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Dumurpur Darbar Sharif',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      scaffoldBackgroundColor: background,
+      colorScheme: ColorScheme.fromSeed(seedColor: emerald)
+          .copyWith(primary: emerald, secondary: gold),
       fontFamily: 'Noto Sans Bengali',
-      cardTheme: CardThemeData(color: Colors.white, elevation: 0, margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)))),
-    darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark,
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4FD1A1), brightness: Brightness.dark).copyWith(
-        primary: const Color(0xFF8DE0C2), secondary: gold, onSurface: const Color(0xFFF1F7F4),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFFE8F5EE),
+        foregroundColor: deepGreen,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
       ),
-      textTheme: Typography.whiteMountainView.apply(bodyColor: const Color(0xFFF1F7F4), displayColor: const Color(0xFFF1F7F4)),
-      iconTheme: const IconThemeData(color: Color(0xFF8DE0C2)),
-      cardTheme: CardThemeData(color: const Color(0xFF163D32), elevation: 0, margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)))),
+      cardTheme: CardThemeData(
+        color: Colors.white,
+        elevation: 2,
+        shadowColor: Colors.black26,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+    ),
+    darkTheme: ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: Colors.black,
+      canvasColor: Colors.black,
+      colorScheme: const ColorScheme.dark(
+        primary: gold,
+        secondary: gold,
+        surface: Colors.black,
+        onSurface: Colors.white,
+        onPrimary: Colors.black,
+      ),
+      textTheme: Typography.whiteMountainView.apply(
+        bodyColor: Colors.white,
+        displayColor: Colors.white,
+      ),
+      iconTheme: const IconThemeData(color: gold),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        iconTheme: IconThemeData(color: gold),
+      ),
+      cardTheme: CardThemeData(
+        color: Colors.black,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(20)),
+          side: BorderSide(color: Color(0xFF2A2A2A)),
+        ),
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        filled: true,
+        fillColor: Color(0xFF111111),
+        prefixIconColor: gold,
+        suffixIconColor: gold,
+        labelStyle: TextStyle(color: Colors.white70),
+        hintStyle: TextStyle(color: Colors.white54),
+      ),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Colors.black,
+        indicatorColor: Color(0xFF4D3D00),
+        iconTheme: WidgetStatePropertyAll(IconThemeData(color: gold)),
+        labelTextStyle: WidgetStatePropertyAll(TextStyle(color: Colors.white)),
+      ),
+      dividerColor: Color(0xFF2A2A2A),
+    ),
     themeMode: themeMode,
-    routes: {...appRoutes(), AppRoutes.settings: (_) => ThemeSettingsScreen(themeMode: themeMode, onThemeModeChanged: setThemeMode, language: language, onLanguageChanged: setLanguage)},
-    home: Dashboard(language: language, onLanguageChanged: setLanguage));
+    navigatorObservers: [SpeechNavigatorObserver()],
+    routes: {
+      ...appRoutes(),
+      AppRoutes.settings: (_) => ThemeSettingsScreen(
+        themeMode: themeMode,
+        onThemeModeChanged: setThemeMode,
+        language: language,
+        onLanguageChanged: setLanguage,
+      ),
+    },
+    home: Dashboard(language: language, onLanguageChanged: setLanguage),
+  );
 }
 
 class Dashboard extends StatefulWidget {
-  const Dashboard({required this.language, required this.onLanguageChanged, super.key});
+  const Dashboard({
+    required this.language,
+    required this.onLanguageChanged,
+    super.key,
+  });
   final Language language;
   final ValueChanged<Language> onLanguageChanged;
-  @override State<Dashboard> createState() => _DashboardState();
+  @override
+  State<Dashboard> createState() => _DashboardState();
 }
+
 class _DashboardState extends State<Dashboard> {
   int tab = 0;
+  bool _bannerDismissed = false;
   Strings get s => Strings(widget.language);
-  @override Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-      backgroundColor: background, surfaceTintColor: Colors.transparent, elevation: 0,
-      leading: Padding(padding: const EdgeInsets.all(8), child: CircleAvatar(backgroundColor: emerald, child: ClipOval(child: Image.asset('assets/images/darbar_logo.png.png', fit: BoxFit.cover)))),
-      actions: [IconButton(tooltip: 'Notifications', onPressed: () => Navigator.pushNamed(context, AppRoutes.notifications), icon: const Icon(Icons.notifications_none, color: emerald))],
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      toolbarHeight: 68,
+      title: Text(
+        s.name,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 14,
+          height: 1.1,
+          fontWeight: FontWeight.w800,
+          color: Theme.of(context).brightness == Brightness.dark ? gold : null,
+        ),
+      ),
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? Colors.black
+          : const Color(0xFFE8F5EE),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      leading: Padding(
+        padding: const EdgeInsets.all(10),
+        child: CircleAvatar(
+          backgroundColor: emerald,
+          child: ClipOval(
+            child: Image.asset(
+              'assets/images/darbar_logo.png.png',
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'Notifications',
+          onPressed: () =>
+              Navigator.pushNamed(context, AppRoutes.notifications),
+          icon: Icon(
+            Icons.notifications_none,
+            color: Theme.of(context).brightness == Brightness.dark
+                ? gold
+                : emerald,
+          ),
+        ),
+      ],
     ),
-    body: SafeArea(child: CustomScrollView(slivers: [SliverPadding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-      sliver: SliverList(delegate: SliverChildListDelegate([
-        _welcome(), const SizedBox(height: 24), Header(s.today, s.all), const SizedBox(height: 12), _features(),
-        const SizedBox(height: 24), Header(s.prayers, s.all), const SizedBox(height: 12), const PrayerCard(),
-        const SizedBox(height: 24), Header(s.latest, s.all), const SizedBox(height: 12), FirebaseNotice(language: widget.language),
-        const SizedBox(height: 24), Header(s.bani, null), const SizedBox(height: 12), _quote(),
-        const SizedBox(height: 24), Header(s.intro, null), const SizedBox(height: 12), Text(s.subtitle)
-      ])))])),
-    bottomNavigationBar: NavigationBar(selectedIndex: tab, onDestinationSelected: (v) {
-      setState(() => tab = v);
-      if (v == 1) Navigator.pushNamed(context, AppRoutes.pdfLibrary);
-      if (v == 2) Navigator.pushNamed(context, AppRoutes.notices);
-      if (v == 3) Navigator.pushNamed(context, AppRoutes.settings);
-    },
-      destinations: [NavigationDestination(icon: const Icon(Icons.home_outlined), selectedIcon: const Icon(Icons.home), label: s.home),
-        NavigationDestination(icon: const Icon(Icons.auto_stories_outlined), selectedIcon: const Icon(Icons.auto_stories), label: s.library),
-        NavigationDestination(icon: const Icon(Icons.notifications_none), selectedIcon: const Icon(Icons.notifications), label: s.notices),
-        NavigationDestination(icon: const Icon(Icons.settings_outlined), selectedIcon: const Icon(Icons.settings), label: s.settings)]));
-  Widget _welcome() => Container(padding: const EdgeInsets.all(22), decoration: BoxDecoration(color: emerald, borderRadius: BorderRadius.circular(24),
-    boxShadow: const [BoxShadow(color: Color(0x26075B43), blurRadius: 20, offset: Offset(0, 8))]), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ClipRRect(borderRadius: BorderRadius.circular(16), child: Image.asset('assets/images/KhankahSarif.jpg', width: double.infinity, height: 150, fit: BoxFit.cover)),
-      const SizedBox(height: 16), const Text('আসসালামু আলাইকুম', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 8), Text(s.subtitle, style: const TextStyle(color: Colors.white70))]));
-  Widget _features() => GridView.count(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), crossAxisCount: MediaQuery.sizeOf(context).width < 360 ? 2 : 4, mainAxisSpacing: 8, crossAxisSpacing: 8, childAspectRatio: MediaQuery.sizeOf(context).width < 360 ? 2.0 : 1.18,
-    children: const [
-      Feature(Icons.mosque, 'দরবার পরিচিতি', route: AppRoutes.about),
-      Feature(Icons.access_time, 'নামাজ', route: AppRoutes.prayer),
-      Feature(Icons.self_improvement, 'নামাজ শিক্ষা', route: AppRoutes.namaz),
-      Feature(Icons.calendar_month, 'ক্যালেন্ডার', route: AppRoutes.bengaliCalendar),
-      Feature(Icons.menu_book, 'বাণী', route: AppRoutes.bani),
-      Feature(Icons.volunteer_activism, 'দান', route: AppRoutes.donation),
-      Feature(Icons.contact_phone_outlined, 'যোগাযোগ', route: AppRoutes.contact),
-      Feature(Icons.menu_book, 'জীবনী', route: AppRoutes.lives),
-      Feature(Icons.music_note, 'গজল', route: AppRoutes.gazal),
-      Feature(Icons.public, 'লিংক', route: AppRoutes.links),
-    ]);
-  Widget _quote() => Builder(builder: (context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    body: SafeArea(
+      child: Stack(
         children: [
-          const Icon(Icons.format_quote, color: gold, size: 30),
-          const SizedBox(width: 10),
-          Expanded(child: Text('আল্লাহর স্মরণেই অন্তরের প্রকৃত প্রশান্তি নিহিত।',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen))),
+          CustomScrollView(
+            slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                _welcome(),
+                const SizedBox(height: 24),
+                Header(s.today, s.all),
+                const SizedBox(height: 12),
+                _features(),
+                const SizedBox(height: 24),
+                Header(s.prayers, s.all),
+                const SizedBox(height: 12),
+                const PrayerCard(),
+                const SizedBox(height: 24),
+                const RamadanChartCard(),
+                const SizedBox(height: 24),
+                Header(s.latest, s.all),
+                const SizedBox(height: 12),
+                FirebaseNotice(language: widget.language),
+                const SizedBox(height: 24),
+                Header(s.bani, null),
+                const SizedBox(height: 12),
+                _quote(),
+                const SizedBox(height: 24),
+                Header(s.intro, null),
+                const SizedBox(height: 12),
+                Text(s.subtitle),
+              ]),
+            ),
+          ),
+            ],
+          ),
+          Positioned(
+            top: 8,
+            left: 0,
+            right: 0,
+            child: _adminBanner(),
+          ),
         ],
       ),
     ),
-  ));
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: tab,
+      onDestinationSelected: (v) {
+        setState(() => tab = v);
+        if (v == 1) Navigator.pushNamed(context, AppRoutes.pdfLibrary);
+        if (v == 2) Navigator.pushNamed(context, AppRoutes.notices);
+        if (v == 3) Navigator.pushNamed(context, AppRoutes.settings);
+      },
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.home_outlined),
+          selectedIcon: const Icon(Icons.home),
+          label: s.home,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.auto_stories_outlined),
+          selectedIcon: const Icon(Icons.auto_stories),
+          label: s.library,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.notifications_none),
+          selectedIcon: const Icon(Icons.notifications),
+          label: s.notices,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.settings_outlined),
+          selectedIcon: const Icon(Icons.settings),
+          label: s.settings,
+        ),
+      ],
+    ),
+  );
+  Widget _welcome() => Container(
+    padding: const EdgeInsets.all(22),
+    decoration: BoxDecoration(
+      color: emerald,
+      borderRadius: BorderRadius.circular(24),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x26075B43),
+          blurRadius: 20,
+          offset: Offset(0, 8),
+        ),
+      ],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Image.asset(
+            'assets/images/KhankahSarif.jpg',
+            width: double.infinity,
+            height: 150,
+            fit: BoxFit.cover,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'আসসালামু আলাইকুম',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 24,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          s.subtitle,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white70),
+        ),
+      ],
+    ),
+  );
+  Widget
+  _adminBanner() => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+    stream: firebaseReady
+        ? FirebaseFirestore.instance
+              .collection('app_banner')
+              .doc('active')
+              .snapshots()
+        : const Stream<DocumentSnapshot<Map<String, dynamic>>>.empty(),
+    builder: (context, snapshot) {
+      // Banner loading is optional. A Firestore permission/network error must
+      // never prevent the dashboard from rendering.
+      if (snapshot.hasError) return const SizedBox.shrink();
+      final data = snapshot.data?.data();
+      final isActive =
+          data?['active'] == true ||
+          data?['active']?.toString().toLowerCase() == 'true';
+      final message = (data?['message'] ?? '').toString().trim();
+      if (_bannerDismissed || !isActive || message.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return AnimatedOpacity(
+        opacity: 1,
+        duration: const Duration(milliseconds: 350),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xFF2A2300) : const Color(0xFFF6F1DD),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: gold),
+            boxShadow: const [
+              BoxShadow(color: Color(0x22000000), blurRadius: 12, offset: Offset(0, 5)),
+            ],
+          ),
+          child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.campaign_outlined, color: dark ? gold : emerald),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: dark ? Colors.white : Colors.red,
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: () => setState(() => _bannerDismissed = true),
+              icon: Icon(Icons.close, color: dark ? gold : emerald),
+            ),
+          ],
+        ),
+      ));
+    },
+  );
+  Widget _features() => GridView.count(
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    crossAxisCount: MediaQuery.sizeOf(context).width < 360 ? 2 : 4,
+    mainAxisSpacing: 8,
+    crossAxisSpacing: 8,
+    childAspectRatio: MediaQuery.sizeOf(context).width < 360 ? 2.0 : 1.18,
+    children: [
+      Feature(Icons.mosque, 'দরবার পরিচিতি', route: AppRoutes.about),
+      Feature(Icons.access_time, 'নামাজ', route: AppRoutes.prayer),
+      Feature(Icons.self_improvement, 'নামাজ শিক্ষা', route: AppRoutes.namaz),
+      Feature(
+        Icons.calendar_month,
+        'ক্যালেন্ডার',
+        route: AppRoutes.bengaliCalendar,
+      ),
+      Feature(Icons.menu_book, 'বাণী', route: AppRoutes.bani),
+      Feature(Icons.volunteer_activism, 'দান', route: AppRoutes.donation),
+      Feature(
+        Icons.contact_phone_outlined,
+        'যোগাযোগ',
+        route: AppRoutes.contact,
+      ),
+      Feature(Icons.menu_book, 'জীবনী', route: AppRoutes.lives),
+      Feature(Icons.music_note, 'গজল', route: AppRoutes.gazal),
+      Feature(Icons.public, 'লিংক', route: AppRoutes.links),
+      Feature(Icons.notifications_outlined, 'নোটিশ', route: AppRoutes.notices),
+    ],
+  );
+  Widget _quote() => Builder(
+    builder: (context) => Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.format_quote, color: gold, size: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'আল্লাহর স্মরণেই অন্তরের প্রকৃত প্রশান্তি নিহিত।',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFF1F7F4)
+                      : deepGreen,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
   String _date() {
     final d = DateTime.now();
     final value = '${d.day}/${d.month}/${d.year}';
@@ -201,12 +607,36 @@ class _DashboardState extends State<Dashboard> {
 }
 
 class Header extends StatelessWidget {
-  const Header(this.title, this.action, {super.key}); final String title; final String? action;
-  @override Widget build(BuildContext c) => Row(children: [
-    Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(c).textTheme.titleLarge)),
-    if (action != null) ...[const SizedBox(width: 8), Text(action!, style: TextStyle(color: Theme.of(c).brightness == Brightness.dark ? const Color(0xFF8DE0C2) : emerald, fontWeight: FontWeight.w700))]
-  ]);
+  const Header(this.title, this.action, {super.key});
+  final String title;
+  final String? action;
+  @override
+  Widget build(BuildContext c) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(c).textTheme.titleLarge,
+        ),
+      ),
+      if (action != null) ...[
+        const SizedBox(width: 8),
+        Text(
+          action!,
+          style: TextStyle(
+            color: Theme.of(c).brightness == Brightness.dark
+                ? const Color(0xFF8DE0C2)
+                : emerald,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ],
+  );
 }
+
 class Feature extends StatelessWidget {
   const Feature(this.icon, this.label, {required this.route, super.key});
   final IconData icon;
@@ -218,10 +648,29 @@ class Feature extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final labelColor = dark ? const Color(0xFFF1F7F4) : deepGreen;
     final iconColor = dark ? const Color(0xFF8DE0C2) : emerald;
+    final displayLabel = appLanguage == Language.english
+        ? switch (route) {
+            AppRoutes.about => 'Darbar Info',
+            AppRoutes.prayer => 'Prayer',
+            AppRoutes.namaz => 'Prayer Learning',
+            AppRoutes.bengaliCalendar => 'Calendar',
+            AppRoutes.bani => 'Bani',
+            AppRoutes.donation => 'Donation',
+            AppRoutes.contact => 'Contact',
+            AppRoutes.lives => 'Biography',
+            AppRoutes.gazal => 'Gazal',
+            AppRoutes.links => 'Links',
+            AppRoutes.notices => 'Notices',
+            _ => label,
+          }
+        : label;
     return Card(
       elevation: 1,
       shadowColor: emerald.withAlpha(35),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15), side: const BorderSide(color: Color(0x99D4AF37), width: 1.1)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(15),
+        side: const BorderSide(color: Color(0x99D4AF37), width: 1.1),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: () => Navigator.pushNamed(context, route),
@@ -230,9 +679,30 @@ class Feature extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(width: 34, height: 34, decoration: BoxDecoration(color: dark ? const Color(0x268DE0C2) : const Color(0x12075B43), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: iconColor, size: 20)),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: dark
+                      ? const Color(0x268DE0C2)
+                      : const Color(0x12075B43),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: iconColor, size: 20),
+              ),
               const SizedBox(height: 4),
-              Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, height: 1.1, fontWeight: FontWeight.w700, color: labelColor)),
+              Text(
+                displayLabel,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                  color: labelColor,
+                ),
+              ),
             ],
           ),
         ),
@@ -240,37 +710,466 @@ class Feature extends StatelessWidget {
     );
   }
 }
-class PrayerCard extends StatelessWidget {
+
+Map<String, String> homePrayerTimes = const {};
+
+class PrayerCard extends StatefulWidget {
   const PrayerCard({super.key});
-  @override Widget build(BuildContext c) => Card(child: Padding(padding: const EdgeInsets.all(14), child: Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: 14, spacing: 12,
-    children: const [Prayer('ফজর', '05:00 AM'), Prayer('যোহর', '01:15 PM'), Prayer('আসর', '04:30 PM'), Prayer('মাগরিব', '06:05 PM'), Prayer('এশা', '07:30 PM')])));
+  @override State<PrayerCard> createState() => _PrayerCardState();
 }
-class Prayer extends StatelessWidget {
-  const Prayer(this.name, this.time, {super.key}); final String name; final String time;
-  @override Widget build(BuildContext c) {
+
+class RamadanChartScreen extends StatelessWidget {
+  const RamadanChartScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: const Text('Ramadan Chart'),
+          leading: const BackButton(),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+          children: const [
+            RamadanChartCard(openDetails: false, initiallyExpanded: true),
+          ],
+        ),
+      );
+}
+
+class RamadanChartCard extends StatefulWidget {
+  const RamadanChartCard({this.openDetails = true, this.initiallyExpanded = false, super.key});
+  final bool openDetails;
+  final bool initiallyExpanded;
+  @override State<RamadanChartCard> createState() => _RamadanChartCardState();
+}
+
+class _RamadanChartCardState extends State<RamadanChartCard> {
+  late final int year = DateTime.now().year + 1;
+  bool expanded = false;
+  bool loading = false;
+  Map<int, Map<String, String>> apiRows = {};
+
+  @override
+  void initState() {
+    super.initState();
+    expanded = widget.initiallyExpanded;
+    _loadRamadanData();
+  }
+
+  DateTime get _start {
+    // Calculated Ramadan dates used by the reference timetable for Kolkata.
+    if (year == 2027) return DateTime(2027, 2, 8);
+    if (year == 2028) return DateTime(2028, 1, 28);
+    return DateTime(year, 2, 8).subtract(Duration(days: (year - 2027) * 10));
+  }
+
+  Future<void> _loadRamadanData() async {
+    if (mounted) setState(() => loading = true);
+    final result = <int, Map<String, String>>{};
+    try {
+      final months = <DateTime>{_start, DateTime(_start.year, _start.month + 1, 1)};
+      for (final month in months) {
+        final uri = Uri.parse('https://api.aladhan.com/v1/calendar/${month.year}/${month.month}?latitude=22.57&longitude=88.36&method=1&school=1');
+        final response = await http.get(uri).timeout(const Duration(seconds: 15));
+        if (response.statusCode != 200) continue;
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        for (final item in (body['data'] as List<dynamic>)) {
+          final date = DateTime.parse((item['date']['gregorian']['date'] as String).split('-').reversed.join('-'));
+          final day = date.difference(_start).inDays + 1;
+          if (day < 1 || day > 30) continue;
+          final timings = Map<String, dynamic>.from(item['timings'] as Map);
+          result[day] = {
+            for (final key in ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'])
+              key: _formatApiTime(timings[key]?.toString()),
+          };
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() { apiRows = result; loading = false; });
+  }
+
+  String _formatApiTime(String? raw) {
+    final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(raw ?? '');
+    if (match == null) return '--:--';
+    final hour = int.parse(match.group(1)!);
+    return '${(hour % 12 == 0 ? 12 : hour % 12).toString().padLeft(2, '0')}:${match.group(2)} ${hour >= 12 ? 'PM' : 'AM'}';
+  }
+
+  String _time(int baseMinutes, int day, {int drift = 0}) {
+    final total = baseMinutes + (day * drift);
+    final hour = (total ~/ 60) % 24;
+    final minute = total % 60;
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+  }
+
+  String _apiOrFallback(int day, String key, int base, int drift) =>
+      apiRows[day]?[key] ?? _time(base, day, drift: drift);
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        InkWell(
+          onTap: widget.openDetails
+              ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RamadanChartScreen()))
+              : () => setState(() => expanded = !expanded),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(colors: [emerald, Color(0xFF0C7B5A)]),
+            ),
+            child: Row(children: [
+              const Icon(Icons.nightlight_round, color: gold),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Ramadan Chart - $year', style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
+              const Icon(Icons.chevron_right, color: Colors.white),
+            ]),
+          ),
+        ),
+        if (expanded) _table(dark),
+      ]),
+    );
+  }
+
+  Widget _table(bool dark) {
+    final today = DateTime.now();
+    final headerStyle = TextStyle(color: dark ? Colors.white : deepGreen, fontSize: 11, fontWeight: FontWeight.w800);
+    final cellStyle = TextStyle(color: dark ? Colors.white70 : Colors.black87, fontSize: 10, fontWeight: FontWeight.w600);
+    final columns = ['Day', 'Date', 'Islamic date', 'Suhoor', 'Sunrise', 'Dhuhr', 'Asr', 'Iftar', 'Isha'];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(width: 720, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (loading) const LinearProgressIndicator(color: gold),
+        Container(color: gold.withAlpha(45), child: Row(children: [for (final value in columns) _cell(value, headerStyle, width: value == 'Islamic date' ? 112 : 70)])),
+        for (var day = 1; day <= 30; day++)
+          Container(
+            decoration: BoxDecoration(
+              color: _start.add(Duration(days: day - 1)).year == today.year &&
+                      _start.add(Duration(days: day - 1)).month == today.month &&
+                      _start.add(Duration(days: day - 1)).day == today.day
+                  ? (dark ? const Color(0xFF4D3D00) : const Color(0xFFFFE7A3))
+                  : (day.isOdd ? (dark ? const Color(0xFF111111) : const Color(0xFFFFFBF0)) : null),
+              border: _start.add(Duration(days: day - 1)).year == today.year &&
+                      _start.add(Duration(days: day - 1)).month == today.month &&
+                      _start.add(Duration(days: day - 1)).day == today.day
+                  ? Border.all(color: gold, width: 2)
+                  : null,
+            ),
+            child: Row(children: [
+              _cell('$day', cellStyle),
+              _cell('${_start.add(Duration(days: day - 1)).day.toString().padLeft(2, '0')}/${_start.add(Duration(days: day - 1)).month.toString().padLeft(2, '0')}', cellStyle),
+              _cell('$day Ramadan ${year == 2027 ? 1448 : 1449}', cellStyle, width: 112),
+              _cell(_apiOrFallback(day, 'Fajr', 293, -1), cellStyle),
+              _cell(_apiOrFallback(day, 'Sunrise', 371, -1), cellStyle),
+              _cell(_apiOrFallback(day, 'Dhuhr', 711, -1), cellStyle),
+              _cell(_apiOrFallback(day, 'Asr', 952, 1), cellStyle),
+              _cell(_apiOrFallback(day, 'Maghrib', 1049, 1), cellStyle),
+              _cell(_apiOrFallback(day, 'Isha', 1125, 1), cellStyle),
+            ]),
+          ),
+        Padding(padding: const EdgeInsets.all(10), child: Text('★ 27th Ramadan: Laylat al-Qadr • Dates may vary by local moon sighting.', style: TextStyle(color: dark ? Colors.white60 : Colors.grey, fontSize: 10))),
+      ])),
+    );
+  }
+
+  Widget _cell(String value, TextStyle style, {double width = 70}) => SizedBox(width: width, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 9), child: Text(value, style: style, textAlign: TextAlign.center)));
+}
+
+class _PrayerCardState extends State<PrayerCard> {
+  static const _fallback = <String, String>{
+    'Fajr': '04:43 AM', 'Dhuhr': '11:27 AM', 'Asr': '03:16 PM',
+    'Maghrib': '04:52 PM', 'Isha': '06:11 PM',
+  };
+  Map<String, String> times = _fallback;
+  Timer? _countdownTimer;
+  DateTime _now = DateTime.now();
+  static const _prayerKeys = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+  static const _prayerLabelsBn = ['ফজর', 'যোহর', 'আসর', 'মাগরিব', 'এশা'];
+  static const _prayerLabelsEn = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+
+  bool get _english => appLanguage == Language.english;
+  List<String> get _prayerLabels => _english ? _prayerLabelsEn : _prayerLabelsBn;
+
+  @override
+  void initState() {
+    super.initState();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
+  }
+
+  int _minutes(String value) {
+    final match = RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)$', caseSensitive: false).firstMatch(value);
+    if (match == null) return 0;
+    var hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    final pm = match.group(3)!.toUpperCase() == 'PM';
+    if (pm && hour != 12) hour += 12;
+    if (!pm && hour == 12) hour = 0;
+    return hour * 60 + minute;
+  }
+
+  List<DateTime> _prayerDates() {
+    final midnight = DateTime(_now.year, _now.month, _now.day);
+    return [for (final key in _prayerKeys) midnight.add(Duration(minutes: _minutes(times[key] ?? _fallback[key]!)))];
+  }
+
+  ({String name, String time, Duration remaining, double progress}) _nextPrayer() {
+    final dates = _prayerDates();
+    var previous = DateTime(_now.year, _now.month, _now.day);
+    for (var i = 0; i < dates.length; i++) {
+      if (dates[i].isAfter(_now)) {
+        final total = dates[i].difference(previous).inSeconds;
+        final left = dates[i].difference(_now).inSeconds;
+        return (name: _prayerLabels[i], time: times[_prayerKeys[i]]!, remaining: Duration(seconds: left), progress: (1 - left / total).clamp(0.0, 1.0));
+      }
+      previous = dates[i];
+    }
+    final tomorrow = dates.first.add(const Duration(days: 1));
+    final total = tomorrow.difference(dates.last).inSeconds;
+    final left = tomorrow.difference(_now).inSeconds;
+    return (name: _prayerLabels.first, time: times[_prayerKeys.first]!, remaining: Duration(seconds: left), progress: (1 - left / total).clamp(0.0, 1.0));
+  }
+
+  String _bengaliDigits(String value) => value.replaceAllMapped(RegExp(r'\d'), (m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+
+  String _countdownText(Duration value) {
+    final hours = value.inHours.toString().padLeft(2, '0');
+    final minutes = value.inMinutes.remainder(60).toString().padLeft(2, '0');
+    if (_english) return '$hours hours $minutes minutes remaining';
+    return '${_bengaliDigits(hours)} ঘণ্টা ${_bengaliDigits(minutes)} মিনিট বাকি';
+  }
+
+  Future<void> _load() async {
+    final date = DateTime.now();
+    final value = '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
+    try {
+      final response = await http.get(Uri.parse('https://api.aladhan.com/v1/timings/$value?latitude=22.57&longitude=88.36&method=1&school=1')).timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200) return;
+      final data = (jsonDecode(response.body) as Map<String, dynamic>)['data']['timings'] as Map;
+      final parsed = <String, String>{};
+      for (final key in _fallback.keys) {
+        final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(data[key]?.toString() ?? '');
+        if (match == null) continue;
+        final hour = int.parse(match.group(1)!);
+        parsed[key] = '${(hour % 12 == 0 ? 12 : hour % 12).toString().padLeft(2, '0')}:${match.group(2)} ${hour >= 12 ? 'PM' : 'AM'}';
+      }
+      if (mounted) {
+        setState(() {
+        times = {..._fallback, ...parsed};
+        homePrayerTimes = {
+          '05:00 AM': times['Fajr']!,
+          '01:15 PM': times['Dhuhr']!,
+          '04:30 PM': times['Asr']!,
+          '06:05 PM': times['Maghrib']!,
+          '07:30 PM': times['Isha']!,
+        };
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext c) {
     final dark = Theme.of(c).brightness == Brightness.dark;
-    return Column(children: [const Icon(Icons.wb_sunny_outlined, size: 20, color: gold), const SizedBox(height: 6),
-      Text(name, style: TextStyle(fontSize: 12, color: dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w700)), Text(time, style: TextStyle(fontSize: 10, color: dark ? Colors.white70 : Colors.grey))]);
+    final next = _nextPrayer();
+    return Card(
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: gold.withAlpha(90)))),
+          child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(width: 58, height: 58, child: Stack(alignment: Alignment.center, children: [
+              CircularProgressIndicator(value: next.progress, strokeWidth: 6, backgroundColor: gold.withAlpha(45), color: gold),
+              const Icon(Icons.access_time, size: 21, color: gold),
+            ])),
+            const SizedBox(width: 12),
+            SizedBox(width: 220, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_english ? 'Next prayer: ${next.name}' : 'পরবর্তী নামাজ: ${next.name}', style: TextStyle(color: dark ? Colors.white : deepGreen, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text('${next.time}  •  ${_countdownText(next.remaining)}', style: TextStyle(color: dark ? Colors.white70 : Colors.grey, fontSize: 12, fontWeight: FontWeight.w600)),
+            ])),
+          ])),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        runSpacing: 14,
+        spacing: 12,
+        children: [
+          Prayer('ফজর', '05:00 AM'),
+          Prayer('যোহর', '01:15 PM'),
+          Prayer('আসর', '04:30 PM'),
+          Prayer('মাগরিব', '06:05 PM'),
+          Prayer('এশা', '07:30 PM'),
+        ],
+        ),
+      ]),
+    ),
+    );
   }
 }
+
+class Prayer extends StatelessWidget {
+  const Prayer(this.name, this.time, {super.key});
+  final String name;
+  final String time;
+  @override
+  Widget build(BuildContext c) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    return Column(
+      children: [
+        const Icon(Icons.wb_sunny_outlined, size: 20, color: gold),
+        const SizedBox(height: 6),
+        Text(
+          name,
+          style: TextStyle(
+            fontSize: 12,
+            color: dark ? const Color(0xFFF1F7F4) : deepGreen,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        Text(
+          homePrayerTimes[time] ?? time,
+          style: TextStyle(
+            fontSize: 10,
+            color: dark ? Colors.white70 : Colors.grey,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class FirebaseNotice extends StatelessWidget {
   const FirebaseNotice({required this.language, super.key});
   final Language language;
-  @override Widget build(BuildContext context) => FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    future: firebaseReady ? FirebaseFirestore.instance.collection('notices').limit(1).get() : null,
-    builder: (context, snapshot) {
-      final data = snapshot.data?.docs.isNotEmpty == true ? snapshot.data!.docs.first.data() : <String, dynamic>{};
-      final title = (data['title'] ?? data['name'] ?? '').toString().trim();
-      final shown = title.isEmpty ? (language == Language.english ? 'No notice available' : 'কোনো নোটিশ পাওয়া যায়নি') : title;
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      return Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), leading: const CircleAvatar(backgroundColor: Color(0x1AD4AF37), child: Icon(Icons.campaign_outlined, color: gold)), title: Text(shown, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: dark ? const Color(0xFFF1F7F4) : deepGreen)), subtitle: data['date'] == null ? null : Text(data['date'].toString()), trailing: Icon(Icons.chevron_right, color: dark ? const Color(0xFF8DE0C2) : emerald), onTap: title.isEmpty ? null : () => Navigator.pushNamed(context, AppRoutes.notices)));
-    });
+  Future<List<Map<String, dynamic>>> _loadNotices() async {
+    final prefs = await SharedPreferences.getInstance();
+    List<Map<String, dynamic>> cached = [];
+    final cachedJson = prefs.getString('cache_notices');
+    if (cachedJson != null) {
+      try {
+        cached = (jsonDecode(cachedJson) as List)
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+      } catch (_) {}
+    }
+    for (final collection in const ['notices', 'notifications', 'notice']) {
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection(collection)
+            .limit(50)
+            .get();
+        if (snap.docs.isNotEmpty) {
+          final fresh = snap.docs
+              .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+              .toList();
+          await prefs.setString('cache_notices', jsonEncode(fresh));
+          return fresh;
+        }
+      } catch (_) {}
+    }
+    return cached;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FutureBuilder<List<Map<String, dynamic>>>(
+        future: _loadNotices(),
+        builder: (context, snapshot) {
+          final docs = (snapshot.data ?? []).toList()
+            ..sort((a, b) {
+              final aDate = a['createdAt'];
+              final bDate = b['createdAt'];
+              if (aDate is Timestamp && bDate is Timestamp) {
+                return bDate.compareTo(aDate);
+              }
+              final aOrder = int.tryParse(a['order']?.toString() ?? '') ?? 0;
+              final bOrder = int.tryParse(b['order']?.toString() ?? '') ?? 0;
+              return bOrder.compareTo(aOrder);
+            });
+          final data = docs.isNotEmpty ? docs.first : <String, dynamic>{};
+          final title =
+              (data['title'] ??
+                      data['name'] ??
+                      data['heading'] ??
+                      data['notice'] ??
+                      data['content'] ??
+                      data['description'] ??
+                      '')
+                  .toString()
+                  .trim();
+          final shown = title.isEmpty
+              ? (language == Language.english
+                    ? 'Fatehar Niyamaboli'
+                    : 'ফাতেহার নিয়মাবলি')
+              : title;
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          return Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 8,
+              ),
+              leading: const CircleAvatar(
+                backgroundColor: Color(0x1AD4AF37),
+                child: Icon(Icons.campaign_outlined, color: gold),
+              ),
+              title: Text(
+                shown,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: dark ? const Color(0xFFF1F7F4) : deepGreen,
+                ),
+              ),
+              subtitle: data['date'] == null
+                  ? null
+                  : Text(data['date'].toString()),
+              trailing: Icon(
+                Icons.chevron_right,
+                color: dark ? const Color(0xFF8DE0C2) : emerald,
+              ),
+              onTap: () => Navigator.pushNamed(context, AppRoutes.notices),
+            ),
+          );
+        },
+      );
 }
 
 class Notice extends StatelessWidget {
-  const Notice({required this.language, super.key}); final Language language;
-  @override Widget build(BuildContext c) => Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-    leading: const CircleAvatar(backgroundColor: Color(0x1AD4AF37), child: Icon(Icons.campaign_outlined, color: gold)),
-    title: Text(language == Language.english ? 'Welcome to our official Darbar app' : 'আমাদের অফিসিয়াল দরবার অ্যাপে স্বাগতম', style: const TextStyle(fontWeight: FontWeight.w700, color: deepGreen)),
-    subtitle: const Text('29 November 2026'), trailing: const Icon(Icons.chevron_right, color: emerald)));
+  const Notice({required this.language, super.key});
+  final Language language;
+  @override
+  Widget build(BuildContext c) => Card(
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+      leading: const CircleAvatar(
+        backgroundColor: Color(0x1AD4AF37),
+        child: Icon(Icons.campaign_outlined, color: gold),
+      ),
+      title: Text(
+        language == Language.english
+            ? 'Welcome to our official Darbar app'
+            : 'আমাদের অফিসিয়াল দরবার অ্যাপে স্বাগতম',
+        style: const TextStyle(fontWeight: FontWeight.w700, color: deepGreen),
+      ),
+      subtitle: const Text('29 November 2026'),
+      trailing: const Icon(Icons.chevron_right, color: emerald),
+    ),
+  );
 }

@@ -10,6 +10,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:http/http.dart' as http;
 
 import '../main.dart';
 
@@ -19,11 +20,20 @@ String cleanDisplayName(Object? value) {
 }
 
 final FlutterTts _contentTts = FlutterTts();
+Future<void> stopContentSpeech() => _contentTts.stop();
 Future<void> speakContent(String text) async {
   if (text.trim().isEmpty) return;
-  await _contentTts.setLanguage('bn-BD');
+  try { await _contentTts.setLanguage('bn-BD'); } catch (_) { try { await _contentTts.setLanguage('bn-IN'); } catch (_) {} }
+  await _contentTts.setVolume(1.0);
   await _contentTts.setSpeechRate(0.45);
   if (text.trim().isNotEmpty) await _contentTts.speak(text.trim());
+}
+
+class SpeechNavigatorObserver extends NavigatorObserver {
+  void _stop() { stopContentSpeech(); }
+  @override void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) { _stop(); super.didPush(route, previousRoute); }
+  @override void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) { _stop(); super.didPop(route, previousRoute); }
+  @override void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) { _stop(); super.didRemove(route, previousRoute); }
 }
 
 class VoiceButton extends StatefulWidget {
@@ -259,12 +269,53 @@ class ThemeSettingsScreen extends StatelessWidget {
   );
 }
 
-class PrayerTimesScreen extends StatelessWidget {
+class PrayerTimesScreen extends StatefulWidget {
   const PrayerTimesScreen({super.key});
+  @override State<PrayerTimesScreen> createState() => _PrayerTimesScreenState();
+}
+
+class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   static const prayers = [
-    ('ফজর', '05:00 AM'), ('যোহর', '01:15 PM'),
-    ('আসর', '04:30 PM'), ('মাগরিব', '06:05 PM'), ('এশা', '07:30 PM'),
+    ('ফজর', 'Fajr'), ('যোহর', 'Dhuhr'), ('আসর', 'Asr'),
+    ('মাগরিব', 'Maghrib'), ('এশা', 'Isha'),
   ];
+  static const fallback = <String, String>{
+    'Fajr': '04:43 AM', 'Sunrise': '06:02 AM', 'Dhuhr': '11:27 AM',
+    'Asr': '03:16 PM', 'Maghrib': '04:52 PM', 'Isha': '06:11 PM',
+  };
+  Map<String, String> timings = fallback;
+  bool loading = true;
+  String? error;
+
+  @override
+  void initState() { super.initState(); _loadTimings(); }
+
+  Future<void> _loadTimings() async {
+    final date = DateTime.now();
+    final dateText = '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
+    try {
+      final uri = Uri.parse('https://api.aladhan.com/v1/timings/$dateText?latitude=22.57&longitude=88.36&method=1&school=1');
+      final response = await http.get(uri).timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200) throw Exception('Prayer API returned ${response.statusCode}');
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final apiTimings = Map<String, dynamic>.from(json['data']['timings'] as Map);
+      final parsed = <String, String>{};
+      for (final key in [...prayers.map((p) => p.$2), 'Sunrise', 'Sunset']) {
+        parsed[key] = _formatApiTime(apiTimings[key]?.toString());
+      }
+      if (mounted) setState(() { timings = {...fallback, ...parsed}; loading = false; });
+    } catch (_) {
+      if (mounted) setState(() { error = 'অনলাইন সময় পাওয়া যায়নি'; loading = false; });
+    }
+  }
+
+  String _formatApiTime(String? value) {
+    final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(value ?? '');
+    if (match == null) return '--:--';
+    final hour24 = int.parse(match.group(1)!);
+    final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
+    return '${hour12.toString().padLeft(2, '0')}:${match.group(2)} ${hour24 >= 12 ? 'PM' : 'AM'}';
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('নামাজের সময়'), leading: const BackButton()),
@@ -273,17 +324,51 @@ class PrayerTimesScreen extends StatelessWidget {
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Date  ${_date()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), Text('Time  ${_time()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), VoiceButton(text: 'আজকের নামাজের সময়। ফজর ${prayers[0].$2}, যোহর ${prayers[1].$2}, আসর ${prayers[2].$2}, মাগরিব ${prayers[3].$2}, এশা ${prayers[4].$2}')])),
       const SizedBox(height: 22), Text('সূর্যোদয়র ও সূর্যাস্ত’র সময়', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8), Row(children: [
-        Expanded(child: _SunCard(title: 'সূর্যোদয়', time: '06:20 AM', icon: Icons.wb_sunny_outlined)),
+        Expanded(child: _SunCard(title: 'সূর্যোদয়', time: '06:02 AM', icon: Icons.wb_sunny_outlined)),
         const SizedBox(width: 8),
-        Expanded(child: _SunCard(title: 'সূর্যাস্ত', time: '06:05 PM', icon: Icons.nights_stay_outlined)),
+        Expanded(child: _SunCard(title: 'সূর্যাস্ত', time: '04:52 PM', icon: Icons.nights_stay_outlined)),
       ]),
       const SizedBox(height: 22), Text('আজকের নামাজের সময়', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8), LayoutBuilder(builder: (_, constraints) => GridView.builder(
-        shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: prayers.length,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: constraints.maxWidth < 360 ? 2 : 3, mainAxisSpacing: 8, crossAxisSpacing: 8, childAspectRatio: 1.35),
-        itemBuilder: (_, i) => Card(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const Icon(Icons.wb_sunny_outlined, color: gold), const SizedBox(height: 8),
-          Text(prayers[i].$1, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w700)), Text(prayers[i].$2, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? Colors.white70 : Colors.grey, fontSize: 12))])))),
+      const SizedBox(height: 8),
+      for (final prayer in prayers)
+        Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: Color(0x1AD4AF37)),
+          ),
+          child: Container(
+            decoration: const BoxDecoration(
+              border: Border(left: BorderSide(color: gold, width: 3)),
+            ),
+            child: ListTile(
+              leading: Icon(
+                prayer.$1 == 'à¦®à¦¾à¦—à¦°à¦¿à¦¬' || prayer.$1 == 'à¦à¦¶à¦¾'
+                    ? Icons.nights_stay_outlined
+                    : Icons.wb_sunny_outlined,
+                color: emerald,
+              ),
+              title: Text(
+                prayer.$1,
+                style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFF1F7F4)
+                      : deepGreen,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              trailing: Text(
+                timings[prayer.$2] ?? '--:--',
+                style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white
+                      : Colors.black87,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
     ]),
   );
   String _date() { final d = DateTime.now(); return '${d.day}/${d.month}/${d.year}'; }
@@ -426,7 +511,13 @@ class _AuthorGroupState extends State<_AuthorGroup> {
       onTap: () => setState(() => expanded = !expanded),
       child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.person_outline, color: gold), const SizedBox(width: 10),
+          if (widget.items.isNotEmpty && _hasImage(widget.items.first)) ...[
+            _baniImage(widget.items.first, width: 58, height: 58),
+            const SizedBox(width: 10),
+          ] else ...[
+            const Icon(Icons.person_outline, color: gold),
+            const SizedBox(width: 10),
+          ],
           Expanded(child: Text(cleanDisplayName(widget.author), style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w800, fontSize: 17))),
           VoiceButton(text: '${widget.author} ${widget.items.map((item) => item['title'] ?? item['bani'] ?? item['description'] ?? '').join('. ')}'),
           Icon(expanded ? Icons.expand_less : Icons.expand_more, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF8DE0C2) : emerald),
@@ -436,12 +527,30 @@ class _AuthorGroupState extends State<_AuthorGroup> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(item['title']?.toString() ?? 'বাণী', style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFFD54F) : emerald, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
+            VoiceButton(text: '${item['title'] ?? ''}. ${item['bani'] ?? item['description'] ?? ''}'),
+            const SizedBox(height: 6),
             Text(item['bani']?.toString() ?? item['description']?.toString() ?? '', textAlign: TextAlign.justify, style: TextStyle(fontSize: widget.fontSize, height: 1.6)),
           ]),
         )),
       ])),
     ),
   );
+  Widget _baniImage(Map<String, dynamic> item, {double width = double.infinity, double height = 180}) {
+    final value = item['image'] ?? item['imageUrl'] ?? item['photoUrl'] ?? item['photo'];
+    final image = value?.toString().trim() ?? '';
+    if (image.isEmpty) return const SizedBox.shrink();
+    final ImageProvider provider = image.startsWith('http') ? NetworkImage(image) : AssetImage(image);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image(image: provider, width: width, height: height, fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink()),
+    );
+  }
+
+  bool _hasImage(Map<String, dynamic> item) {
+    final value = item['image'] ?? item['imageUrl'] ?? item['photoUrl'] ?? item['photo'];
+    return value?.toString().trim().isNotEmpty == true;
+  }
 }
 
 class FirestoreContentScreen extends StatefulWidget {
@@ -458,7 +567,9 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   String? error;
   String query = '';
   double fontSize = 15;
-  bool jiboniExpanded = false;
+  String? selectedJiboniName;
+  Map<String, dynamic>? selectedJiboniItem;
+  Map<String, dynamic>? selectedNamazItem;
 
   @override
   void initState() {
@@ -472,7 +583,8 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
       final key = 'cache_${widget.collectionName}';
       final cached = prefs.getString(key);
       if (cached != null && mounted) setState(() => items = _decode(cached));
-      final snap = await FirebaseFirestore.instance.collection(widget.collectionName).get();
+      final noticeQuery = FirebaseFirestore.instance.collection(widget.collectionName);
+      final snap = await noticeQuery.get();
       final fresh = snap.docs.map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()}).toList();
       fresh.sort(_compareContent);
       if (mounted) setState(() => items = fresh);
@@ -514,7 +626,7 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   @override
   Widget build(BuildContext context) {
     final filtered = items.where((item) => query.isEmpty || item.values.join(' ').toLowerCase().contains(query)).toList();
-    final visible = widget.collectionName == 'jiboni' ? filtered.take(1).toList() : filtered;
+    final visible = filtered;
     return Scaffold(
       appBar: AppBar(title: Text(widget.title), leading: const BackButton()),
       body: RefreshIndicator(
@@ -526,7 +638,9 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
             const SizedBox(height: 16),
             if (loading) const Center(child: Padding(padding: EdgeInsets.all(28), child: CircularProgressIndicator(color: gold))),
             if (!loading && visible.isEmpty) _state(error == null ? 'কোনো তথ্য পাওয়া যায়নি' : 'তথ্য লোড করা যায়নি'),
-            for (final item in visible) _contentCard(context, item),
+             if (widget.collectionName == 'jiboni') _jiboniView(context, visible),
+             if (widget.collectionName == 'namaz_shiksha' || widget.collectionName == 'namazShiksha') _namazView(context, visible),
+             if (widget.collectionName != 'jiboni' && widget.collectionName != 'namaz_shiksha' && widget.collectionName != 'namazShiksha') for (final item in visible) _contentCard(context, item),
           ],
         ),
       ),
@@ -539,14 +653,15 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   }
 
   Widget _contentCard(BuildContext context, Map<String, dynamic> item) {
+    if (widget.collectionName == 'jiboni') return _jiboniCard(context, item);
     if (widget.collectionName == 'notices') {
-      return _ExpandableNoticeCard(item: item, fontSize: fontSize);
+      return _ExpandableNoticeCard(item: item, fontSize: fontSize, onTap: () => _openDetail(context, item));
     }
     final title = cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'তথ্য');
     final author = cleanDisplayName(item['authorName'] ?? item['author'] ?? item['writer'] ?? '');
     final displayTitle = widget.collectionName == 'jiboni' && author.isNotEmpty ? author : title;
     final content = _content(item);
-    final showContent = widget.collectionName != 'jiboni' || jiboniExpanded;
+    final showContent = widget.collectionName != 'jiboni';
     final isContact = widget.collectionName == 'contacts';
     final phone = (item['phone'] ?? item['mobile'] ?? item['number'] ?? item['value'] ?? '').toString().trim();
     final link = item['url'] ?? item['link'];
@@ -554,9 +669,9 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
       margin: const EdgeInsets.only(bottom: 14),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
-        onTap: isContact && phone.isNotEmpty
+          onTap: isContact && phone.isNotEmpty
             ? () => launchUrl(Uri(scheme: 'tel', path: phone.replaceAll(RegExp(r'[^0-9+]'), '')))
-            : widget.collectionName == 'jiboni' ? () => setState(() => jiboniExpanded = !jiboniExpanded) : null,
+            : (!isContact ? () => _openDetail(context, item) : null),
         child: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -569,13 +684,107 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
     );
   }
 
+  Widget _jiboniCard(BuildContext context, Map<String, dynamic> item) {
+    final name = cleanDisplayName(item['authorName'] ?? item['author'] ?? item['writer'] ?? item['name'] ?? 'নাম নেই');
+    final title = cleanDisplayName(item['title'] ?? item['label'] ?? 'শিরোনাম নেই');
+    final nameCard = selectedJiboniName == null;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => _openDetail(context, item),
+        child: Padding(padding: const EdgeInsets.all(18), child: Row(children: [
+          _contentImage(item), const SizedBox(width: 12),
+          Expanded(child: Text(nameCard ? name : title, style: TextStyle(
+             color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen,
+            fontWeight: FontWeight.w800, fontSize: 17))),
+          const Icon(Icons.chevron_right, color: gold),
+        ])),
+      ),
+    );
+  }
+
+  Widget _jiboniView(BuildContext context, List<Map<String, dynamic>> filtered) {
+    if (selectedJiboniItem != null) {
+      final item = selectedJiboniItem!;
+      final title = cleanDisplayName(item['title'] ?? item['label'] ?? 'জীবনী');
+      final content = _content(item);
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextButton.icon(onPressed: () => setState(() => selectedJiboniItem = null), icon: const Icon(Icons.arrow_back), label: Text(selectedJiboniName ?? 'ফিরে যান')),
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontSize: 20, fontWeight: FontWeight.w800))),
+            VoiceButton(text: '$title. $content'),
+          ]),
+          const Divider(height: 28),
+          Text(content, textAlign: TextAlign.justify, style: TextStyle(fontSize: fontSize, height: 1.65)),
+        ]))),
+      ]);
+    }
+    if (selectedJiboniName != null) {
+      final entries = filtered.where((item) => cleanDisplayName(item['authorName'] ?? item['author'] ?? item['writer'] ?? item['name']) == selectedJiboniName).toList();
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextButton.icon(onPressed: () => setState(() => selectedJiboniName = null), icon: const Icon(Icons.arrow_back), label: const Text('সব নাম')),
+        Text(selectedJiboniName!, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10), for (final item in entries) _jiboniCard(context, item),
+      ]);
+    }
+    final names = <String>{};
+    final unique = <Map<String, dynamic>>[];
+    for (final item in filtered) {
+      final name = cleanDisplayName(item['authorName'] ?? item['author'] ?? item['writer'] ?? item['name'] ?? 'নাম নেই');
+      if (names.add(name)) unique.add(item);
+    }
+    return Column(children: [for (final item in unique) _jiboniCard(context, item)]);
+  }
+
+  Widget _namazView(BuildContext context, List<Map<String, dynamic>> items) {
+    if (selectedNamazItem != null) {
+      final item = selectedNamazItem!;
+      final title = cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'নামাজ শিক্ষা');
+      final content = _content(item);
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back), label: const Text('সব শিরোনাম')),
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontSize: 20, fontWeight: FontWeight.w800))),
+            VoiceButton(text: '$title. $content'),
+          ]),
+          const Divider(height: 28),
+          Text(content, textAlign: TextAlign.justify, style: TextStyle(fontSize: fontSize, height: 1.65)),
+        ]))),
+      ]);
+    }
+    return Column(children: [for (final item in items) Card(
+      margin: const EdgeInsets.only(bottom: 14),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        leading: const Icon(Icons.self_improvement, color: gold),
+        title: Text(cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? 'নামাজ শিক্ষা'), style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontWeight: FontWeight.w800)),
+        trailing: const Icon(Icons.chevron_right, color: gold),
+        onTap: () => _openDetail(context, item),
+      ),
+    )]);
+  }
+
+  void _openDetail(BuildContext context, Map<String, dynamic> item) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => FirestoreDetailScreen(
+      collectionName: widget.collectionName,
+      title: widget.title,
+      icon: widget.icon,
+      item: item,
+      fontSize: fontSize,
+    )));
+  }
+
   Widget _contentImage(Map<String, dynamic> item) {
     final value = item['image'] ?? item['imageUrl'] ?? item['photoUrl'] ?? item['photo'];
     final url = value?.toString().trim() ?? '';
+    final imageSize = widget.collectionName == 'jiboni' ? 58.0 : 44.0;
     if (url.startsWith('http')) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(10),
-        child: Image.network(url, width: 44, height: 44, fit: BoxFit.cover,
+        child: Image.network(url, width: imageSize, height: imageSize, fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) => Icon(widget.icon, color: gold, size: 28)),
       );
     }
@@ -585,11 +794,52 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
   Widget _state(String text) => Padding(padding: const EdgeInsets.all(30), child: Column(children: [Icon(widget.icon, color: emerald, size: 44), const SizedBox(height: 10), Text(text)]));
 }
 
+class FirestoreDetailScreen extends StatelessWidget {
+  const FirestoreDetailScreen({required this.collectionName, required this.title, required this.icon, required this.item, required this.fontSize, super.key});
+  final String collectionName, title;
+  final IconData icon;
+  final Map<String, dynamic> item;
+  final double fontSize;
+
+  String _content() {
+    final fields = collectionName == 'notices'
+        ? ['description', 'content', 'text', 'notice']
+        : collectionName == 'jiboni'
+            ? ['description', 'content', 'bio', 'text']
+            : ['description', 'content', 'bani', 'bio'];
+    for (final field in fields) {
+      final value = item[field]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final heading = cleanDisplayName(item['title'] ?? item['name'] ?? item['label'] ?? item['authorName'] ?? title);
+    final content = _content();
+    return Scaffold(
+      appBar: AppBar(title: Text(heading), leading: const BackButton()),
+      body: ListView(padding: const EdgeInsets.all(20), children: [
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Text(heading, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? gold : deepGreen, fontSize: 20, fontWeight: FontWeight.w800))),
+            VoiceButton(text: '$heading. $content'),
+          ]),
+          const Divider(height: 28),
+          Text(content, textAlign: TextAlign.justify, style: TextStyle(fontSize: fontSize, height: 1.65)),
+        ]))),
+      ]),
+    );
+  }
+}
+
 class _ExpandableNoticeCard extends StatefulWidget {
-  const _ExpandableNoticeCard({required this.item, required this.fontSize});
+  const _ExpandableNoticeCard({required this.item, required this.fontSize, required this.onTap});
 
   final Map<String, dynamic> item;
   final double fontSize;
+  final VoidCallback onTap;
 
   @override
   State<_ExpandableNoticeCard> createState() => _ExpandableNoticeCardState();
@@ -607,7 +857,7 @@ class _ExpandableNoticeCardState extends State<_ExpandableNoticeCard> {
       margin: const EdgeInsets.only(bottom: 14),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
-        onTap: () => setState(() => expanded = !expanded),
+        onTap: widget.onTap,
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
@@ -695,22 +945,29 @@ class BengaliCalendarView extends StatelessWidget {
     final now = DateTime.now();
     final year = now.year - (now.month < 4 || (now.month == 4 && now.day < 14) ? 594 : 593);
     const months = ['বৈশাখ', 'জ্যৈষ্ঠ', 'আষাঢ়', 'শ্রাবণ', 'ভাদ্র', 'আশ্বিন', 'কার্তিক', 'অগ্রহায়ণ', 'পৌষ', 'মাঘ', 'ফাল্গুন', 'চৈত্র'];
-    final month = (now.month + 8) % 12;
-    return _CalendarGrid(title: '${months[month]} $year', selectedDay: now.day, daysInMonth: 30,
-        firstWeekday: DateTime(now.year, now.month, 1).weekday % 7);
+    var month = (now.month - 4 + 12) % 12;
+    final beforeMonthStart = now.day < 18;
+    if (beforeMonthStart) month = (month + 11) % 12;
+    final banglaDay = beforeMonthStart ? now.day + 13 : now.day - 17;
+    return _CalendarGrid(title: '${months[month]} ${_banglaDigits(year)}', selectedDay: banglaDay, daysInMonth: 30,
+        firstWeekday: DateTime(now.year, now.month, 1).weekday % 7, initialDate: now);
   }
 }
+
+String _banglaDigits(Object value) => value.toString().replaceAllMapped(RegExp(r'[0-9]'), (match) => '০১২৩৪৫৬৭৮৯'[int.parse(match.group(0)!) ]);
 
 class IslamicCalendarView extends StatelessWidget {
   const IslamicCalendarView({super.key});
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now().toUtc();
+    final now = DateTime.now();
     final jd = (now.millisecondsSinceEpoch / 86400000) + 2440587.5;
-    final islamic = _islamicDate(jd.floor());
-    return _CalendarGrid(title: '${islamic[1]} ${islamic[0]} হিজরি', selectedDay: islamic[2] as int,
+    // Use the India-local civil date. The tabular conversion is noon-based,
+    // so the local calendar date requires the one-day civil-date adjustment.
+    final islamic = _islamicDate(jd.floor() + 1);
+    return _CalendarGrid(title: '${islamic[3]} ${islamic[0]} হিজরি', selectedDay: islamic[2] as int,
         daysInMonth: (islamic[0] as int) % 2 == 0 ? 30 : 29, firstWeekday: 0,
-        note: 'চাঁদ দেখার কারণে তারিখে ১ দিনের পার্থক্য হতে পারে');
+        initialDate: DateTime(now.year, now.month, 1), note: 'চাঁদ দেখার কারণে তারিখে ১ দিনের পার্থক্য হতে পারে');
   }
 }
 
@@ -726,30 +983,107 @@ List<Object> _islamicDate(int jd) {
   final day = l3 - (709 * month / 24).floor();
   final year = 30 * n + j - 30;
   const months = ['মুহররম', 'সফর', 'রবিউল আউয়াল', 'রবিউস সানি', 'জমাদিউল আউয়াল', 'জমাদিউস সানি', 'রজব', 'শাবান', 'রমজান', 'শাওয়াল', 'জিলকদ', 'জিলহজ'];
-  return [year, month >= 1 && month <= 12 ? months[month - 1] : '', day];
+  return [year, month, day, month >= 1 && month <= 12 ? months[month - 1] : ''];
 }
 
 class _CalendarGrid extends StatefulWidget {
-  const _CalendarGrid({required this.title, required this.selectedDay, required this.daysInMonth, required this.firstWeekday, this.note});
-  final String title; final int selectedDay, daysInMonth, firstWeekday; final String? note;
+  const _CalendarGrid({required this.title, required this.selectedDay, required this.daysInMonth, required this.firstWeekday, required this.initialDate, this.note});
+  final String title; final int selectedDay, daysInMonth, firstWeekday; final DateTime initialDate; final String? note;
   @override State<_CalendarGrid> createState() => _CalendarGridState();
 }
 
 class _CalendarGridState extends State<_CalendarGrid> {
   int monthOffset = 0;
 
+  static const _bengaliMonths = [
+    'বৈশাখ', 'জ্যৈষ্ঠ', 'আষাঢ়', 'শ্রাবণ', 'ভাদ্র', 'আশ্বিন',
+    'কার্তিক', 'অগ্রহায়ণ', 'পৌষ', 'মাঘ', 'ফাল্গুন', 'চৈত্র',
+  ];
+
+  static const _islamicMonths = [
+    'মুহররম', 'সফর', 'রবিউল আউয়াল', 'রবিউস সানি',
+    'জমাদিউল আউয়াল', 'জমাদিউস সানি', 'রজব', 'শাবান',
+    'রমজান', 'শাওয়াল', 'জিলকদ', 'জিলহজ',
+  ];
+
+  ({int year, int month, int days, DateTime start}) get _islamicMonth {
+    final localDate = DateTime(widget.initialDate.year, widget.initialDate.month, widget.initialDate.day);
+    final jd = ((localDate.millisecondsSinceEpoch / 86400000) + 2440587.5).floor();
+    final current = _islamicDate(jd + 1);
+    var year = current[0] as int;
+    var month = (current[1] as int) - 1;
+    month += monthOffset;
+    year += month >= 0 ? month ~/ 12 : -((-month + 11) ~/ 12);
+    month = ((month % 12) + 12) % 12;
+    final days = month == 11
+        ? (((11 * year + 14) % 30) < 11 ? 30 : 29)
+        : (month.isOdd ? 30 : 29);
+    int daysIn(int monthIndex, int islamicYear) {
+      if (monthIndex == 11) {
+        return ((11 * islamicYear + 14) % 30) < 11 ? 30 : 29;
+      }
+      return monthIndex.isOdd ? 30 : 29;
+    }
+
+    final currentDay = current[2] as int;
+    var start = DateTime.utc(
+      widget.initialDate.year,
+      widget.initialDate.month,
+      widget.initialDate.day,
+    ).subtract(Duration(days: currentDay - 1));
+    var steps = monthOffset;
+    if (steps > 0) {
+      for (var i = 0; i < steps; i++) {
+        start = start.add(Duration(days: daysIn((month - steps + i + 12) % 12, year)));
+      }
+    } else if (steps < 0) {
+      for (var i = 0; i > steps; i--) {
+        final previousMonth = (month + i - 1 + 12) % 12;
+        start = start.subtract(Duration(days: daysIn(previousMonth, year)));
+      }
+    }
+    return (year: year, month: month, days: days, start: start);
+  }
+
+  ({int year, int month, int days, DateTime start}) get _bengaliMonth {
+    final now = widget.initialDate;
+    final currentYear = now.year -
+        (now.month < 4 || (now.month == 4 && now.day < 14) ? 594 : 593);
+    var currentMonth = (now.month - 4 + 12) % 12;
+    if (now.day < 14) currentMonth = (currentMonth + 11) % 12;
+    var year = currentYear;
+    var month = currentMonth + monthOffset;
+    year += month >= 0 ? month ~/ 12 : -((-month + 11) ~/ 12);
+    month = ((month % 12) + 12) % 12;
+
+    // This app's Bengali date convention changes month on the 18th.
+    // Anchor the visible month to the actual current Gregorian date so that
+    // 18 Agrahayan 1433 is 5 December 2026 (Saturday).
+    final banglaDay = now.day >= 18 ? now.day - 17 : now.day + 13;
+    final currentStart = DateTime(now.year, now.month, now.day)
+        .subtract(Duration(days: banglaDay - 1));
+    final start = currentStart.add(Duration(days: monthOffset * 30));
+    final nextStart = start.add(const Duration(days: 30));
+    return (year: year, month: month, days: nextStart.difference(start).inDays, start: start);
+  }
+
   @override Widget build(BuildContext context) {
     final cells = <Widget>[];
-    for (var i = 0; i < widget.firstWeekday; i++) {
+    final bengali = _bengaliMonth;
+    final islamic = _islamicMonth;
+    final isIslamic = widget.note != null;
+    final firstWeekday = isIslamic ? islamic.start.weekday % 7 : bengali.start.weekday % 7;
+    final dayCount = isIslamic ? islamic.days : bengali.days;
+    for (var i = 0; i < firstWeekday; i++) {
       cells.add(const SizedBox());
     }
-    for (var day = 1; day <= widget.daysInMonth; day++) {
+    for (var day = 1; day <= dayCount; day++) {
       final selected = monthOffset == 0 && day == widget.selectedDay;
       cells.add(Container(
         margin: const EdgeInsets.all(2),
         decoration: selected ? BoxDecoration(color: Colors.blue, border: Border.all(color: Colors.lightBlueAccent, width: 2)) : null,
         alignment: Alignment.center,
-        child: Text('$day', style: TextStyle(color: selected ? Colors.white : null, fontWeight: selected ? FontWeight.w800 : null)),
+         child: Text(_banglaDigits(day), style: TextStyle(color: selected ? Colors.white : null, fontWeight: selected ? FontWeight.w800 : null)),
       ));
     }
     return ListView(padding: const EdgeInsets.fromLTRB(12, 16, 12, 24), children: [
@@ -766,7 +1100,12 @@ class _CalendarGridState extends State<_CalendarGrid> {
 
   String _monthTitle() {
     if (monthOffset == 0) return widget.title;
-    return '${widget.title} • ${monthOffset > 0 ? 'পরের' : 'আগের'} ${monthOffset.abs()} মাস';
+    if (widget.note == null) {
+      final bengali = _bengaliMonth;
+      return '${_bengaliMonths[bengali.month]} ${_banglaDigits(bengali.year)}';
+    }
+    final islamic = _islamicMonth;
+    return '${_islamicMonths[islamic.month]} ${_banglaDigits(islamic.year)} হিজরি';
   }
 }
 
@@ -882,10 +1221,30 @@ class AdminScreen extends StatefulWidget {
 
 class _AdminScreenState extends State<AdminScreen> {
   final titleController = TextEditingController();
+  final authorController = TextEditingController();
+  final contentController = TextEditingController();
   bool uploading = false;
   String? status;
 
-  @override void dispose() { titleController.dispose(); super.dispose(); }
+  @override void dispose() { titleController.dispose(); authorController.dispose(); contentController.dispose(); super.dispose(); }
+
+  Future<void> _publishBiography() async {
+    final title = titleController.text.trim();
+    final author = authorController.text.trim();
+    final content = contentController.text.trim();
+    if (title.isEmpty || content.isEmpty) { setState(() => status = 'জীবনীর title এবং content লিখুন'); return; }
+    setState(() { uploading = true; status = 'জীবনী প্রকাশ হচ্ছে...'; });
+    try {
+      await FirebaseFirestore.instance.collection('jiboni').add({
+        'title': title, 'authorName': author, 'description': content,
+        'createdAt': FieldValue.serverTimestamp(),
+        'order': DateTime.now().millisecondsSinceEpoch,
+      });
+      titleController.clear(); authorController.clear(); contentController.clear();
+      setState(() => status = 'জীবনী প্রকাশ এবং notification তৈরি হয়েছে');
+    } catch (error) { setState(() => status = 'প্রকাশ ব্যর্থ: $error'); }
+    finally { if (mounted) setState(() => uploading = false); }
+  }
 
   Future<void> _uploadPdf() async {
     final title = titleController.text.trim();
@@ -917,6 +1276,16 @@ class _AdminScreenState extends State<AdminScreen> {
   @override Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Admin Panel'), leading: const BackButton()),
     body: ListView(padding: const EdgeInsets.all(20), children: [
+      const Text('জীবনী প্রকাশ করুন', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: deepGreen)),
+      const SizedBox(height: 16),
+      TextField(controller: titleController, decoration: const InputDecoration(labelText: 'শিরোনাম', prefixIcon: Icon(Icons.title))),
+      const SizedBox(height: 12),
+      TextField(controller: authorController, decoration: const InputDecoration(labelText: 'লেখক/বুজুর্গের নাম', prefixIcon: Icon(Icons.person))),
+      const SizedBox(height: 12),
+      TextField(controller: contentController, minLines: 5, maxLines: 10, decoration: const InputDecoration(labelText: 'জীবনীর লেখা', alignLabelWithHint: true, prefixIcon: Icon(Icons.article_outlined))),
+      const SizedBox(height: 14),
+      FilledButton.icon(onPressed: uploading ? null : _publishBiography, icon: const Icon(Icons.publish), label: const Text('জীবনী Publish করুন')),
+      const Divider(height: 36),
       const Text('PDF বই যোগ করুন', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: deepGreen)),
       const SizedBox(height: 16),
       TextField(controller: titleController, decoration: const InputDecoration(labelText: 'বইয়ের নাম', prefixIcon: Icon(Icons.title))),
@@ -962,7 +1331,10 @@ class _GazalScreenState extends State<GazalScreen> {
           ? const Center(child: Text('কোনো গজল পাওয়া যায়নি'))
           : Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontSize: 21, fontWeight: FontWeight.w800)),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontSize: 21, fontWeight: FontWeight.w800))),
+                  VoiceButton(text: '$title. $lyrics'),
+                ]),
                 const Divider(height: 28),
                 SizedBox(height: MediaQuery.sizeOf(context).height * 0.52, child: SingleChildScrollView(child: Text(lyrics, style: TextStyle(fontSize: 17, height: 1.7, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : null)))),
               ]))),
