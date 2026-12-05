@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local IDE/build caches
+.dart-userdata/
+.gradle-local/
+functions/node_modules/
+.vscode/
