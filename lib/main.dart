@@ -13,6 +13,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:http/http.dart' as http;
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
+import 'package:sqflite_common/sqflite.dart' show databaseFactory;
 
 import 'firebase_options.dart';
 import 'screens/app_screens.dart';
@@ -25,6 +27,9 @@ bool firebaseReady = false;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    databaseFactory = databaseFactoryFfiWeb;
+  }
   // Keep the dashboard visible even when Firebase Web configuration or
   // network access is unavailable during local UI development.
   try {
@@ -140,6 +145,7 @@ Future<void> _setupNotifications() async {
 enum Language { bengali, english }
 
 Language appLanguage = Language.bengali;
+final ValueNotifier<Language> languageNotifier = ValueNotifier(appLanguage);
 
 class Strings {
   const Strings(this.language);
@@ -183,6 +189,7 @@ class _DarbarAppState extends State<DarbarApp> {
   void initState() {
     super.initState();
     appLanguage = widget.initialLanguage;
+    languageNotifier.value = widget.initialLanguage;
   }
 
   ThemeMode _readThemeMode() {
@@ -201,6 +208,7 @@ class _DarbarAppState extends State<DarbarApp> {
       language = value;
       appLanguage = value;
     });
+    languageNotifier.value = value;
     widget.prefs.setString('language', value == Language.english ? 'en' : 'bn');
   }
 
@@ -263,7 +271,7 @@ class _DarbarAppState extends State<DarbarApp> {
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(20)),
-          side: BorderSide(color: Color(0xFF2A2A2A)),
+          side: BorderSide(color: Color(0xFF8DE0C2)),
         ),
       ),
       inputDecorationTheme: const InputDecorationTheme(
@@ -293,8 +301,138 @@ class _DarbarAppState extends State<DarbarApp> {
         onLanguageChanged: setLanguage,
       ),
     },
-    home: Dashboard(language: language, onLanguageChanged: setLanguage),
+    home: SplashScreen(language: language, onLanguageChanged: setLanguage),
   );
+}
+
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({
+    required this.language,
+    required this.onLanguageChanged,
+    super.key,
+  });
+  final Language language;
+  final ValueChanged<Language> onLanguageChanged;
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..forward();
+    _fade = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
+    _scale = Tween<double>(
+      begin: 0.72,
+      end: 1,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutBack));
+    Future<void>.delayed(const Duration(milliseconds: 3000), () {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder<void>(
+          pageBuilder: (_, _, _) => Dashboard(
+            language: widget.language,
+            onLanguageChanged: widget.onLanguageChanged,
+          ),
+          transitionDuration: const Duration(milliseconds: 500),
+          transitionsBuilder: (_, animation, _, child) =>
+              FadeTransition(opacity: animation, child: child),
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      backgroundColor: dark ? Colors.black : const Color(0xFFE8F5EE),
+      body: Center(
+        child: FadeTransition(
+          opacity: _fade,
+          child: ScaleTransition(
+            scale: _scale,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 150,
+                    height: 150,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: emerald,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: emerald.withAlpha(70),
+                          blurRadius: 28,
+                          spreadRadius: 6,
+                        ),
+                      ],
+                    ),
+                    child: ClipOval(
+                      child: Image.asset(
+                        'assets/images/darbar_logo.png.png',
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  Text(
+                    'Welcome to Dumurpur Dorbar Shorif',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: dark ? Colors.white : deepGreen,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'App Creator SARIFUL ISLAM SHAKE',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: dark ? Colors.white70 : emerald,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                  const SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: gold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class Dashboard extends StatefulWidget {
@@ -312,7 +450,32 @@ class Dashboard extends StatefulWidget {
 class _DashboardState extends State<Dashboard> {
   int tab = 0;
   bool _bannerDismissed = false;
-  Strings get s => Strings(widget.language);
+  late Language _language = widget.language;
+  Strings get s => Strings(_language);
+
+  @override
+  void initState() {
+    super.initState();
+    languageNotifier.addListener(_syncLanguage);
+  }
+
+  void _syncLanguage() {
+    if (mounted && _language != languageNotifier.value) {
+      setState(() => _language = languageNotifier.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    languageNotifier.removeListener(_syncLanguage);
+    super.dispose();
+  }
+
+  void _changeLanguage(Language value) {
+    setState(() => _language = value);
+    widget.onLanguageChanged(value);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -364,44 +527,39 @@ class _DashboardState extends State<Dashboard> {
         children: [
           CustomScrollView(
             slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                _welcome(),
-                const SizedBox(height: 24),
-                Header(s.today, s.all),
-                const SizedBox(height: 12),
-                _features(),
-                const SizedBox(height: 24),
-                Header(s.prayers, s.all),
-                const SizedBox(height: 12),
-                const PrayerCard(),
-                const SizedBox(height: 24),
-                RamadanChartCard(language: widget.language),
-                const SizedBox(height: 24),
-                Header(s.latest, s.all),
-                const SizedBox(height: 12),
-                FirebaseNotice(language: widget.language),
-                const SizedBox(height: 24),
-                Header(s.bani, null),
-                const SizedBox(height: 12),
-                _quote(),
-                const SizedBox(height: 24),
-                Header(s.intro, null),
-                const SizedBox(height: 12),
-                Text(s.subtitle),
-              ]),
-            ),
-          ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    _welcome(),
+                    const SizedBox(height: 24),
+                    Header(s.today, s.all),
+                    const SizedBox(height: 12),
+                    _features(),
+                    const SizedBox(height: 24),
+                    Header(s.prayers, s.all),
+                    const SizedBox(height: 12),
+                    const PrayerCard(),
+                    const SizedBox(height: 24),
+                    RamadanChartCard(language: _language),
+                    const SizedBox(height: 24),
+                    Header(s.latest, s.all),
+                    const SizedBox(height: 12),
+                    FirebaseNotice(language: _language),
+                    const SizedBox(height: 24),
+                    Header(s.bani, null),
+                    const SizedBox(height: 12),
+                    _quote(),
+                    const SizedBox(height: 24),
+                    Header(s.intro, null),
+                    const SizedBox(height: 12),
+                    Text(s.subtitle),
+                  ]),
+                ),
+              ),
             ],
           ),
-          Positioned(
-            top: 8,
-            left: 0,
-            right: 0,
-            child: _adminBanner(),
-          ),
+          Positioned(top: 8, left: 0, right: 0, child: _adminBanner()),
         ],
       ),
     ),
@@ -497,45 +655,54 @@ class _DashboardState extends State<Dashboard> {
           data?['active'] == true ||
           data?['active']?.toString().toLowerCase() == 'true';
       final message = (data?['message'] ?? '').toString().trim();
-      if (_bannerDismissed || !isActive || message.isEmpty) {
-        return const SizedBox.shrink();
-      }
       final dark = Theme.of(context).brightness == Brightness.dark;
-      return AnimatedOpacity(
-        opacity: 1,
+      final visible = !_bannerDismissed && isActive && message.isNotEmpty;
+      return AnimatedSwitcher(
         duration: const Duration(milliseconds: 350),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 20),
-          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-          decoration: BoxDecoration(
-            color: dark ? const Color(0xFF2A2300) : const Color(0xFFF6F1DD),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: gold),
-            boxShadow: const [
-              BoxShadow(color: Color(0x22000000), blurRadius: 12, offset: Offset(0, 5)),
-            ],
-          ),
-          child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.campaign_outlined, color: dark ? gold : emerald),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: dark ? Colors.white : Colors.red,
+        transitionBuilder: (child, animation) =>
+            FadeTransition(opacity: animation, child: child),
+        child: visible
+            ? Container(
+                key: ValueKey(message),
+                margin: const EdgeInsets.symmetric(horizontal: 20),
+                padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                decoration: BoxDecoration(
+                  color: dark
+                      ? const Color(0xFF2A2300)
+                      : const Color(0xFFF6F1DD),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: gold),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 12,
+                      offset: Offset(0, 5),
+                    ),
+                  ],
                 ),
-              ),
-            ),
-            IconButton(
-              onPressed: () => setState(() => _bannerDismissed = true),
-              icon: Icon(Icons.close, color: dark ? gold : emerald),
-            ),
-          ],
-        ),
-      ));
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.campaign_outlined, color: dark ? gold : emerald),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: dark ? Colors.white : Colors.red,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => setState(() => _bannerDismissed = true),
+                      icon: Icon(Icons.close, color: dark ? gold : emerald),
+                    ),
+                  ],
+                ),
+              )
+            : const SizedBox(key: ValueKey('banner-hidden')),
+      );
     },
   );
   Widget _features() => GridView.count(
@@ -547,8 +714,9 @@ class _DashboardState extends State<Dashboard> {
     childAspectRatio: MediaQuery.sizeOf(context).width < 360 ? 2.0 : 1.18,
     children: [
       Feature(Icons.mosque, 'দরবার পরিচিতি', route: AppRoutes.about),
-      Feature(Icons.access_time, 'নামাজ', route: AppRoutes.prayer),
+      Feature(Icons.access_time, 'নামাজের সময়সূচী', route: AppRoutes.prayer),
       Feature(Icons.self_improvement, 'নামাজ শিক্ষা', route: AppRoutes.namaz),
+      Feature(Icons.menu_book, 'কোরআন শরীফ', route: AppRoutes.quran),
       Feature(
         Icons.calendar_month,
         'ক্যালেন্ডার',
@@ -564,7 +732,12 @@ class _DashboardState extends State<Dashboard> {
       Feature(Icons.menu_book, 'জীবনী', route: AppRoutes.lives),
       Feature(Icons.music_note, 'গজল', route: AppRoutes.gazal),
       Feature(Icons.public, 'লিংক', route: AppRoutes.links),
-      Feature(Icons.notifications_outlined, 'নোটিশ', route: AppRoutes.notices),
+      Feature(
+        Icons.explore_outlined,
+        'কিবলা ফাইন্ডার',
+        englishLabel: 'Qibla Finder',
+        route: AppRoutes.qibla,
+      ),
     ],
   );
   Widget _quote() => Builder(
@@ -596,7 +769,7 @@ class _DashboardState extends State<Dashboard> {
   String _date() {
     final d = DateTime.now();
     final value = '${d.day}/${d.month}/${d.year}';
-    if (widget.language == Language.english) return value;
+    if (_language == Language.english) return value;
     const western = '0123456789';
     const bengali = '০১২৩৪৫৬৭৮৯';
     return value.split('').map((character) {
@@ -638,9 +811,16 @@ class Header extends StatelessWidget {
 }
 
 class Feature extends StatelessWidget {
-  const Feature(this.icon, this.label, {required this.route, super.key});
+  const Feature(
+    this.icon,
+    this.label, {
+    required this.route,
+    this.englishLabel,
+    super.key,
+  });
   final IconData icon;
   final String label;
+  final String? englishLabel;
   final String route;
 
   @override
@@ -648,28 +828,35 @@ class Feature extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final labelColor = dark ? const Color(0xFFF1F7F4) : deepGreen;
     final iconColor = dark ? const Color(0xFF8DE0C2) : emerald;
-    final displayLabel = appLanguage == Language.english
-        ? switch (route) {
-            AppRoutes.about => 'Darbar Info',
-            AppRoutes.prayer => 'Prayer',
-            AppRoutes.namaz => 'Prayer Learning',
-            AppRoutes.bengaliCalendar => 'Calendar',
-            AppRoutes.bani => 'Bani',
-            AppRoutes.donation => 'Donation',
-            AppRoutes.contact => 'Contact',
-            AppRoutes.lives => 'Biography',
-            AppRoutes.gazal => 'Gazal',
-            AppRoutes.links => 'Links',
-            AppRoutes.notices => 'Notices',
-            _ => label,
-          }
+    final dashboardState = context.findAncestorStateOfType<_DashboardState>();
+    final displayLabel =
+        (dashboardState?._language ?? appLanguage) == Language.english
+        ? (englishLabel ??
+              switch (route) {
+                AppRoutes.about => 'Darbar Info',
+                AppRoutes.prayer => 'Prayer',
+                AppRoutes.namaz => 'Prayer Learning',
+                AppRoutes.bengaliCalendar => 'Calendar',
+                AppRoutes.bani => 'Bani',
+                AppRoutes.donation => 'Donation',
+                AppRoutes.contact => 'Contact',
+                AppRoutes.lives => 'Biography',
+                AppRoutes.gazal => 'Gazal',
+                AppRoutes.links => 'Links',
+                AppRoutes.notices => 'Notices',
+                AppRoutes.quran => 'The Holy Quran',
+                _ => label,
+              })
         : label;
     return Card(
       elevation: 1,
       shadowColor: emerald.withAlpha(35),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(15),
-        side: const BorderSide(color: Color(0x99D4AF37), width: 1.1),
+        side: BorderSide(
+          color: dark ? const Color(0xFF8DE0C2) : const Color(0x99D4AF37),
+          width: 1.1,
+        ),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -715,7 +902,8 @@ Map<String, String> homePrayerTimes = const {};
 
 class PrayerCard extends StatefulWidget {
   const PrayerCard({super.key});
-  @override State<PrayerCard> createState() => _PrayerCardState();
+  @override
+  State<PrayerCard> createState() => _PrayerCardState();
 }
 
 class RamadanChartScreen extends StatelessWidget {
@@ -724,25 +912,37 @@ class RamadanChartScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: Text(language == Language.bengali ? 'রমজান চার্ট - ২০২৭' : 'Ramadan Chart'),
-          leading: const BackButton(),
+    appBar: AppBar(
+      title: Text(
+        language == Language.bengali ? 'রমজান চার্ট - ২০২৭' : 'Ramadan Chart',
+      ),
+      leading: const BackButton(),
+    ),
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+      children: [
+        RamadanChartCard(
+          language: language,
+          openDetails: false,
+          initiallyExpanded: true,
         ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-          children: [
-            RamadanChartCard(language: language, openDetails: false, initiallyExpanded: true),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 }
 
 class RamadanChartCard extends StatefulWidget {
-  const RamadanChartCard({required this.language, this.openDetails = true, this.initiallyExpanded = false, super.key});
+  const RamadanChartCard({
+    required this.language,
+    this.openDetails = true,
+    this.initiallyExpanded = false,
+    super.key,
+  });
   final Language language;
   final bool openDetails;
   final bool initiallyExpanded;
-  @override State<RamadanChartCard> createState() => _RamadanChartCardState();
+  @override
+  State<RamadanChartCard> createState() => _RamadanChartCardState();
 }
 
 class _RamadanChartCardState extends State<RamadanChartCard> {
@@ -769,25 +969,49 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
     if (mounted) setState(() => loading = true);
     final result = <int, Map<String, String>>{};
     try {
-      final months = <DateTime>{_start, DateTime(_start.year, _start.month + 1, 1)};
+      final months = <DateTime>{
+        _start,
+        DateTime(_start.year, _start.month + 1, 1),
+      };
       for (final month in months) {
-        final uri = Uri.parse('https://api.aladhan.com/v1/calendar/${month.year}/${month.month}?latitude=22.57&longitude=88.36&method=1&school=1');
-        final response = await http.get(uri).timeout(const Duration(seconds: 15));
+        final uri = Uri.parse(
+          'https://api.aladhan.com/v1/calendar/${month.year}/${month.month}?latitude=22.57&longitude=88.36&method=1&school=1',
+        );
+        final response = await http
+            .get(uri)
+            .timeout(const Duration(seconds: 15));
         if (response.statusCode != 200) continue;
         final body = jsonDecode(response.body) as Map<String, dynamic>;
         for (final item in (body['data'] as List<dynamic>)) {
-          final date = DateTime.parse((item['date']['gregorian']['date'] as String).split('-').reversed.join('-'));
+          final date = DateTime.parse(
+            (item['date']['gregorian']['date'] as String)
+                .split('-')
+                .reversed
+                .join('-'),
+          );
           final day = date.difference(_start).inDays + 1;
           if (day < 1 || day > 30) continue;
           final timings = Map<String, dynamic>.from(item['timings'] as Map);
           result[day] = {
-            for (final key in ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'])
+            for (final key in [
+              'Fajr',
+              'Sunrise',
+              'Dhuhr',
+              'Asr',
+              'Maghrib',
+              'Isha',
+            ])
               key: _formatApiTime(timings[key]?.toString()),
           };
         }
       }
     } catch (_) {}
-    if (mounted) setState(() { apiRows = result; loading = false; });
+    if (mounted) {
+      setState(() {
+        apiRows = result;
+        loading = false;
+      });
+    }
   }
 
   String _formatApiTime(String? raw) {
@@ -812,73 +1036,172 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: Column(children: [
-        InkWell(
-          onTap: widget.openDetails
-              ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => RamadanChartScreen(language: widget.language)))
-              : () => setState(() => expanded = !expanded),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(colors: [emerald, Color(0xFF0C7B5A)]),
+      child: Column(
+        children: [
+          InkWell(
+            onTap: widget.openDetails
+                ? () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          RamadanChartScreen(language: widget.language),
+                    ),
+                  )
+                : () => setState(() => expanded = !expanded),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(colors: [emerald, Color(0xFF0C7B5A)]),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.nightlight_round, color: gold),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.language == Language.bengali
+                          ? 'রমজান চার্ট - ২০২৭'
+                          : 'Ramadan Chart - $year',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, color: Colors.white),
+                ],
+              ),
             ),
-            child: Row(children: [
-              const Icon(Icons.nightlight_round, color: gold),
-              const SizedBox(width: 10),
-              Expanded(child: Text(widget.language == Language.bengali ? 'রমজান চার্ট - ২০২৭' : 'Ramadan Chart - $year', style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
-              const Icon(Icons.chevron_right, color: Colors.white),
-            ]),
           ),
-        ),
-        if (expanded) _table(dark),
-      ]),
+          if (expanded) _table(dark),
+        ],
+      ),
     );
   }
 
   Widget _table(bool dark) {
     final today = DateTime.now();
-    final headerStyle = TextStyle(color: dark ? Colors.white : deepGreen, fontSize: 11, fontWeight: FontWeight.w800);
-    final cellStyle = TextStyle(color: dark ? Colors.white70 : Colors.black87, fontSize: 10, fontWeight: FontWeight.w600);
+    final headerStyle = TextStyle(
+      color: dark ? Colors.white : deepGreen,
+      fontSize: 11,
+      fontWeight: FontWeight.w800,
+    );
+    final cellStyle = TextStyle(
+      color: dark ? Colors.white70 : Colors.black87,
+      fontSize: 10,
+      fontWeight: FontWeight.w600,
+    );
     final columns = ['Day', 'Date', 'Islamic date', 'Shehri', 'Iftar'];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: SizedBox(width: 392, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (loading) const LinearProgressIndicator(color: gold),
-        Container(color: gold.withAlpha(45), child: Row(children: [for (final value in columns) _cell(value, headerStyle, width: value == 'Islamic date' ? 112 : 70)])),
-        for (var day = 1; day <= 30; day++)
-          Container(
-            decoration: BoxDecoration(
-              color: _start.add(Duration(days: day - 1)).year == today.year &&
-                      _start.add(Duration(days: day - 1)).month == today.month &&
-                      _start.add(Duration(days: day - 1)).day == today.day
-                  ? (dark ? const Color(0xFF4D3D00) : const Color(0xFFFFE7A3))
-                  : (day.isOdd ? (dark ? const Color(0xFF111111) : const Color(0xFFFFFBF0)) : null),
-              border: _start.add(Duration(days: day - 1)).year == today.year &&
-                      _start.add(Duration(days: day - 1)).month == today.month &&
-                      _start.add(Duration(days: day - 1)).day == today.day
-                  ? Border.all(color: gold, width: 2)
-                  : null,
+      child: SizedBox(
+        width: 332,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (loading) const LinearProgressIndicator(color: gold),
+            Container(
+              color: gold.withAlpha(45),
+              child: Row(
+                children: [
+                  for (final value in columns)
+                    _cell(
+                      value,
+                      headerStyle,
+                      width: value == 'Islamic date' ? 92 : 60,
+                    ),
+                ],
+              ),
             ),
-            child: Row(children: [
-              _cell('$day', cellStyle),
-              _cell('${_start.add(Duration(days: day - 1)).day.toString().padLeft(2, '0')}/${_start.add(Duration(days: day - 1)).month.toString().padLeft(2, '0')}', cellStyle),
-              _cell('$day Ramadan ${year == 2027 ? 1448 : 1449}', cellStyle, width: 112),
-              _cell(_apiOrFallback(day, 'Fajr', 293, -1), cellStyle),
-              _cell(_apiOrFallback(day, 'Maghrib', 1049, 1), cellStyle),
-            ]),
-          ),
-        Padding(padding: const EdgeInsets.all(10), child: Text('★ 27th Ramadan: Laylat al-Qadr • Dates may vary by local moon sighting.', style: TextStyle(color: dark ? Colors.white60 : Colors.grey, fontSize: 10))),
-      ])),
+            for (var day = 1; day <= 30; day++)
+              Container(
+                decoration: BoxDecoration(
+                  color:
+                      _start.add(Duration(days: day - 1)).year == today.year &&
+                          _start.add(Duration(days: day - 1)).month ==
+                              today.month &&
+                          _start.add(Duration(days: day - 1)).day == today.day
+                      ? (dark
+                            ? const Color(0xFF4D3D00)
+                            : const Color(0xFFFFE7A3))
+                      : (day.isOdd
+                            ? (dark
+                                  ? const Color(0xFF111111)
+                                  : const Color(0xFFFFFBF0))
+                            : null),
+                  border:
+                      _start.add(Duration(days: day - 1)).year == today.year &&
+                          _start.add(Duration(days: day - 1)).month ==
+                              today.month &&
+                          _start.add(Duration(days: day - 1)).day == today.day
+                      ? Border.all(color: gold, width: 2)
+                      : null,
+                ),
+                child: Row(
+                  children: [
+                    _cell('$day', cellStyle, width: 60),
+                    _cell(
+                      '${_start.add(Duration(days: day - 1)).day.toString().padLeft(2, '0')}/${_start.add(Duration(days: day - 1)).month.toString().padLeft(2, '0')}',
+                      cellStyle,
+                      width: 60,
+                    ),
+                    _cell(
+                      '$day Ramadan ${year == 2027 ? 1448 : 1449}',
+                      cellStyle,
+                      width: 92,
+                    ),
+                    _cell(
+                      _apiOrFallback(day, 'Fajr', 293, -1),
+                      cellStyle,
+                      width: 60,
+                    ),
+                    _cell(
+                      _apiOrFallback(day, 'Maghrib', 1049, 1),
+                      cellStyle,
+                      width: 60,
+                    ),
+                  ],
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(
+                '★ 27th Ramadan: Laylat al-Qadr • Dates may vary by local moon sighting.',
+                style: TextStyle(
+                  color: dark ? Colors.white60 : Colors.grey,
+                  fontSize: 10,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _cell(String value, TextStyle style, {double width = 70}) => SizedBox(width: width, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 9), child: Text(value, style: style, textAlign: TextAlign.center)));
+  Widget _cell(String value, TextStyle style, {double width = 60}) => SizedBox(
+    width: width,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 7),
+      child: Text(
+        value,
+        style: style,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ),
+  );
 }
 
 class _PrayerCardState extends State<PrayerCard> {
   static const _fallback = <String, String>{
-    'Fajr': '04:43 AM', 'Dhuhr': '11:27 AM', 'Asr': '03:16 PM',
-    'Maghrib': '04:52 PM', 'Isha': '06:11 PM',
+    'Fajr': '04:43 AM',
+    'Dhuhr': '11:27 AM',
+    'Asr': '03:16 PM',
+    'Maghrib': '04:52 PM',
+    'Isha': '06:11 PM',
   };
   Map<String, String> times = _fallback;
   Timer? _countdownTimer;
@@ -888,7 +1211,8 @@ class _PrayerCardState extends State<PrayerCard> {
   static const _prayerLabelsEn = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 
   bool get _english => appLanguage == Language.english;
-  List<String> get _prayerLabels => _english ? _prayerLabelsEn : _prayerLabelsBn;
+  List<String> get _prayerLabels =>
+      _english ? _prayerLabelsEn : _prayerLabelsBn;
 
   @override
   void initState() {
@@ -906,7 +1230,10 @@ class _PrayerCardState extends State<PrayerCard> {
   }
 
   int _minutes(String value) {
-    final match = RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)$', caseSensitive: false).firstMatch(value);
+    final match = RegExp(
+      r'^(\d{1,2}):(\d{2})\s*(AM|PM)$',
+      caseSensitive: false,
+    ).firstMatch(value);
     if (match == null) return 0;
     var hour = int.parse(match.group(1)!);
     final minute = int.parse(match.group(2)!);
@@ -918,27 +1245,46 @@ class _PrayerCardState extends State<PrayerCard> {
 
   List<DateTime> _prayerDates() {
     final midnight = DateTime(_now.year, _now.month, _now.day);
-    return [for (final key in _prayerKeys) midnight.add(Duration(minutes: _minutes(times[key] ?? _fallback[key]!)))];
+    return [
+      for (final key in _prayerKeys)
+        midnight.add(
+          Duration(minutes: _minutes(times[key] ?? _fallback[key]!)),
+        ),
+    ];
   }
 
-  ({String name, String time, Duration remaining, double progress}) _nextPrayer() {
+  ({String name, String time, Duration remaining, double progress})
+  _nextPrayer() {
     final dates = _prayerDates();
     var previous = DateTime(_now.year, _now.month, _now.day);
     for (var i = 0; i < dates.length; i++) {
       if (dates[i].isAfter(_now)) {
         final total = dates[i].difference(previous).inSeconds;
         final left = dates[i].difference(_now).inSeconds;
-        return (name: _prayerLabels[i], time: times[_prayerKeys[i]]!, remaining: Duration(seconds: left), progress: (1 - left / total).clamp(0.0, 1.0));
+        return (
+          name: _prayerLabels[i],
+          time: times[_prayerKeys[i]]!,
+          remaining: Duration(seconds: left),
+          progress: (1 - left / total).clamp(0.0, 1.0),
+        );
       }
       previous = dates[i];
     }
     final tomorrow = dates.first.add(const Duration(days: 1));
     final total = tomorrow.difference(dates.last).inSeconds;
     final left = tomorrow.difference(_now).inSeconds;
-    return (name: _prayerLabels.first, time: times[_prayerKeys.first]!, remaining: Duration(seconds: left), progress: (1 - left / total).clamp(0.0, 1.0));
+    return (
+      name: _prayerLabels.first,
+      time: times[_prayerKeys.first]!,
+      remaining: Duration(seconds: left),
+      progress: (1 - left / total).clamp(0.0, 1.0),
+    );
   }
 
-  String _bengaliDigits(String value) => value.replaceAllMapped(RegExp(r'\d'), (m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+  String _bengaliDigits(String value) => value.replaceAllMapped(
+    RegExp(r'\d'),
+    (m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)],
+  );
 
   String _countdownText(Duration value) {
     final hours = value.inHours.toString().padLeft(2, '0');
@@ -949,28 +1295,39 @@ class _PrayerCardState extends State<PrayerCard> {
 
   Future<void> _load() async {
     final date = DateTime.now();
-    final value = '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
+    final value =
+        '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
     try {
-      final response = await http.get(Uri.parse('https://api.aladhan.com/v1/timings/$value?latitude=22.57&longitude=88.36&method=1&school=1')).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(
+            Uri.parse(
+              'https://api.aladhan.com/v1/timings/$value?latitude=22.57&longitude=88.36&method=1&school=1',
+            ),
+          )
+          .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return;
-      final data = (jsonDecode(response.body) as Map<String, dynamic>)['data']['timings'] as Map;
+      final data =
+          (jsonDecode(response.body) as Map<String, dynamic>)['data']['timings']
+              as Map;
       final parsed = <String, String>{};
       for (final key in _fallback.keys) {
-        final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(data[key]?.toString() ?? '');
+        final match = RegExp(r'^(\d{1,2}):(\d{2})')
+            .firstMatch(data[key]?.toString() ?? '');
         if (match == null) continue;
         final hour = int.parse(match.group(1)!);
-        parsed[key] = '${(hour % 12 == 0 ? 12 : hour % 12).toString().padLeft(2, '0')}:${match.group(2)} ${hour >= 12 ? 'PM' : 'AM'}';
+        parsed[key] =
+            '${(hour % 12 == 0 ? 12 : hour % 12).toString().padLeft(2, '0')}:${match.group(2)} ${hour >= 12 ? 'PM' : 'AM'}';
       }
       if (mounted) {
         setState(() {
-        times = {..._fallback, ...parsed};
-        homePrayerTimes = {
-          '05:00 AM': times['Fajr']!,
-          '01:15 PM': times['Dhuhr']!,
-          '04:30 PM': times['Asr']!,
-          '06:05 PM': times['Maghrib']!,
-          '07:30 PM': times['Isha']!,
-        };
+          times = {..._fallback, ...parsed};
+          homePrayerTimes = {
+            '05:00 AM': times['Fajr']!,
+            '01:15 PM': times['Dhuhr']!,
+            '04:30 PM': times['Asr']!,
+            '06:05 PM': times['Maghrib']!,
+            '07:30 PM': times['Isha']!,
+          };
         });
       }
     } catch (_) {}
@@ -981,41 +1338,83 @@ class _PrayerCardState extends State<PrayerCard> {
     final dark = Theme.of(c).brightness == Brightness.dark;
     final next = _nextPrayer();
     return Card(
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.only(bottom: 12),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: gold.withAlpha(90)))),
-          child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
-            SizedBox(width: 58, height: 58, child: Stack(alignment: Alignment.center, children: [
-              CircularProgressIndicator(value: next.progress, strokeWidth: 6, backgroundColor: gold.withAlpha(45), color: gold),
-              const Icon(Icons.access_time, size: 21, color: gold),
-            ])),
-            const SizedBox(width: 12),
-            SizedBox(width: 220, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_english ? 'Next prayer: ${next.name}' : 'পরবর্তী নামাজ: ${next.name}', style: TextStyle(color: dark ? Colors.white : deepGreen, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 3),
-              Text('${next.time}  •  ${_countdownText(next.remaining)}', style: TextStyle(color: dark ? Colors.white70 : Colors.grey, fontSize: 12, fontWeight: FontWeight.w600)),
-            ])),
-          ])),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: gold.withAlpha(90))),
+              ),
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 58,
+                      height: 58,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          CircularProgressIndicator(
+                            value: next.progress,
+                            strokeWidth: 6,
+                            backgroundColor: gold.withAlpha(45),
+                            color: gold,
+                          ),
+                          const Icon(Icons.access_time, size: 21, color: gold),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 220,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _english
+                                ? 'Next prayer: ${next.name}'
+                                : 'পরবর্তী নামাজ: ${next.name}',
+                            style: TextStyle(
+                              color: dark ? Colors.white : deepGreen,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${next.time}  •  ${_countdownText(next.remaining)}',
+                            style: TextStyle(
+                              color: dark ? Colors.white70 : Colors.grey,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              runSpacing: 14,
+              spacing: 12,
+              children: [
+                for (var i = 0; i < _prayerKeys.length; i++)
+                  Prayer(
+                    _prayerLabels[i],
+                    times[_prayerKeys[i]] ?? _fallback[_prayerKeys[i]]!,
+                  ),
+              ],
+            ),
+          ],
         ),
-        const SizedBox(height: 14),
-        Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        runSpacing: 14,
-        spacing: 12,
-        children: [
-          Prayer('ফজর', '05:00 AM'),
-          Prayer('যোহর', '01:15 PM'),
-          Prayer('আসর', '04:30 PM'),
-          Prayer('মাগরিব', '06:05 PM'),
-          Prayer('এশা', '07:30 PM'),
-        ],
-        ),
-      ]),
-    ),
+      ),
     );
   }
 }

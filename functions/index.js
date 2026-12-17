@@ -32,6 +32,12 @@ async function publishNotification(event, type, title) {
   });
 }
 
+exports.notifyNewBiography = onDocumentCreated('jiboni/{jiboniId}', (event) =>
+  publishNotification(event, 'jiboni', 'New biography published'));
+
+exports.notifyNewAbout = onDocumentCreated('about/{aboutId}', (event) =>
+  publishNotification(event, 'about', 'Darbar information updated'));
+
 exports.notifyNewBani = onDocumentCreated('quotes/{quoteId}', (event) =>
   publishNotification(event, 'bani', 'নতুন বাণী প্রকাশিত হয়েছে'));
 
