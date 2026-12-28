@@ -761,7 +761,6 @@ class _DashboardState extends State<Dashboard> {
     children: [
       Feature(Icons.mosque, 'দরবার পরিচিতি', route: AppRoutes.about),
       Feature(Icons.access_time, 'নামাজের সময়সূচী', route: AppRoutes.prayer),
-      Feature(Icons.cloud_outlined, 'আবহাওয়া', route: AppRoutes.weather),
       Feature(Icons.self_improvement, 'নামাজ শিক্ষা', route: AppRoutes.namaz),
       Feature(Icons.menu_book, 'কুরআন শরীফ', route: AppRoutes.quran),
       Feature(Icons.school_outlined, 'আরবি অক্ষর শিক্ষা', route: AppRoutes.arabicAlphabet),
@@ -787,6 +786,7 @@ class _DashboardState extends State<Dashboard> {
         englishLabel: 'Qibla Finder',
         route: AppRoutes.qibla,
       ),
+      Feature(Icons.cloud_outlined, 'আবহাওয়া', route: AppRoutes.weather),
     ],
   );
   Widget _quote() => Builder(
