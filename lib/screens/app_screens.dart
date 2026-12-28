@@ -690,7 +690,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       );
   } */
   String _date() { final d = DateTime.now(); return '${d.day}/${d.month}/${d.year}'; }
-  String _time() { final d = DateTime.now(); final suffix = d.hour >= 12 ? 'PM' : 'AM'; final hour = d.hour % 12 == 0 ? 12 : d.hour % 12; return '${hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')} $suffix'; }
+  String _time() { final d = DateTime.now(); final suffix = d.hour >= 12 ? 'PM' : 'AM'; final hour = d.hour % 12 == 0 ? 12 : d.hour % 12; return '${hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:${d.second.toString().padLeft(2, '0')} $suffix'; }
 }
 
 class _SunCard extends StatelessWidget {

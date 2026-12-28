@@ -39,6 +39,9 @@ class _WeatherState extends State<WeatherScreen> {
   String value(dynamic x, String suffix) => x == null ? '--' : '${(x as num).round()}$suffix';
   String time(dynamic x) => x == null ? '--' : x.toString().substring(11, 16);
   String clockText() => '${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'PM' : 'AM'}';
+  String todayText() => en
+      ? '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}'
+      : '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}'.replaceAllMapped(RegExp(r'[0-9]'), (m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!) ]);
   IconData weatherIcon(int? code) => code == null ? Icons.cloud_outlined : code >= 95 ? Icons.thunderstorm_outlined : code >= 51 ? Icons.grain : code >= 1 ? Icons.cloud_outlined : Icons.wb_sunny_outlined;
   String condition(int? code) => switch (code) { 0 => tr('পরিষ্কার আকাশ', 'Clear sky'), 1 || 2 || 3 => tr('মেঘলা', 'Cloudy'), 45 || 48 => tr('কুয়াশা', 'Fog'), 51 || 53 || 55 => tr('গুঁড়ি গুঁড়ি বৃষ্টি', 'Drizzle'), 61 || 63 || 65 => tr('বৃষ্টি', 'Rain'), 80 || 81 || 82 => tr('বৃষ্টির ঝাপটা', 'Rain showers'), 95 || 96 || 99 => tr('বজ্রঝড়', 'Thunderstorm'), _ => tr('অজানা', 'Unknown') };
 
@@ -60,7 +63,7 @@ class _WeatherState extends State<WeatherScreen> {
           title: Text(value(current?['temperature_2m'], '°C'), style: const TextStyle(color: Colors.white, fontSize: 30)),
           subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(condition(current?['weather_code'] as int?), style: const TextStyle(color: Colors.white)),
-            Text('${tr('আজ', 'Today')} • ${clockText()}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            Text('${tr('আজ', 'Today')} • ${todayText()} • ${clockText()}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
           ]),
         )),
         GridView.count(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), crossAxisCount: 2, childAspectRatio: 2.35, children: [for (final card in cards) Card(child: ListTile(leading: Icon(card[2] as IconData, color: gold), title: Text(card[0] as String), subtitle: Text(card[1] as String)))]),
