@@ -1,0 +1,6 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import '../main.dart';
+
+class NotificationsScreen extends StatefulWidget { const NotificationsScreen({super.key}); @override State<NotificationsScreen> createState() => _NotificationsPageState(); }
+class _NotificationsPageState extends State<NotificationsScreen> { List<Map<String,dynamic>> items=[]; bool loading=true; @override void initState(){super.initState();_load();} Future<void> _load() async { try { final snap=await FirebaseFirestore.instance.collection('notifications').limit(50).get(); items=snap.docs.map((d)=><String,dynamic>{'id':d.id,...d.data()}).toList(); } catch(_){ } if(mounted)setState(()=>loading=false); } @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Notifications'),leading:const BackButton()),body:loading?const Center(child:CircularProgressIndicator(color:gold)):items.isEmpty?const Center(child:Text('কোনো notification নেই')):ListView.builder(padding:const EdgeInsets.all(16),itemCount:items.length,itemBuilder:(_,i){final x=items[i];return Card(child:ListTile(leading:const Icon(Icons.notifications,color:gold),title:Text((x['title']??x['name']??'নতুন notification').toString()),subtitle:Text((x['body']??x['message']??x['description']??'').toString()))); })); }

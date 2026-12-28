@@ -1,4 +1,13 @@
-const int quranDatabaseVersion = 1;
+const int quranDatabaseVersion = 2;
+
+const String createArabicAlphabet = '''
+CREATE TABLE arabic_alphabet (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  letter TEXT NOT NULL UNIQUE,
+  name_bn TEXT NOT NULL,
+  sound_bn TEXT NOT NULL,
+  sort_order INTEGER NOT NULL
+)''';
 
 const String createContentSources = '''
 CREATE TABLE content_sources (
@@ -210,7 +219,7 @@ const List<String> quranTableStatements = [
   createContentSources, createSurahs, createJuz, createAyahs, createAyahTexts,
   createTranslations, createTafsirs, createPronunciations, createBookmarks,
   createLastRead, createLastReadInsertTrigger, createLastReadUpdateTrigger,
-  createAudioTracks, createDatabaseMetadata,
+  createAudioTracks, createArabicAlphabet, createDatabaseMetadata,
 ];
 
 const List<String> quranIndexStatements = [

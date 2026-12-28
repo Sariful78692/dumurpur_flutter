@@ -1,1 +1,1 @@
-export 'screens/quran_screen.dart' show QuranScreen;
+export 'screens/quran_screen.dart' show QuranScreen, ArabicAlphabetScreen;

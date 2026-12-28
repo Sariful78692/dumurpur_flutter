@@ -37,7 +37,34 @@ class QuranDatabase {
       ),
     );
     await _importBundledArabicText(_database!);
+    await _seedArabicAlphabet(_database!);
     return _database!;
+  }
+
+  Future<void> _seedArabicAlphabet(Database db) async {
+    final count = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) FROM arabic_alphabet'),
+    );
+    if ((count ?? 0) > 0) return;
+    const data = [
+      ['ا', 'আলিফ', 'আ'], ['ب', 'বা', 'ব'], ['ت', 'তা', 'ত'],
+      ['ث', 'ছা', 'ছ/স'], ['ج', 'জীম', 'জ'], ['ح', 'হা', 'হ'],
+      ['خ', 'খা', 'খ'], ['د', 'দাল', 'দ'], ['ذ', 'যাল', 'য/জ'],
+      ['ر', 'রা', 'র'], ['ز', 'ঝা', 'জ'], ['س', 'সীন', 'স'],
+      ['ش', 'শীন', 'শ'], ['ص', 'স্বাদ', 'স'], ['ض', 'দ্বাদ', 'দ'],
+      ['ط', 'ত্বা', 'ত'], ['ظ', 'য্বা', 'য'], ['ع', 'আইন', 'গলার ধ্বনি'],
+      ['غ', 'গইন', 'গ'], ['ف', 'ফা', 'ফ'], ['ق', 'ক্বাফ', 'ক'],
+      ['ك', 'কাফ', 'ক'], ['ل', 'লাম', 'ল'], ['م', 'মীম', 'ম'],
+      ['ن', 'নূন', 'ন'], ['ه', 'হা', 'হ'], ['و', 'ওয়াও', 'ও/উ'],
+      ['ي', 'ইয়া', 'ই/য়'],
+    ];
+    final batch = db.batch();
+    for (var i = 0; i < data.length; i++) {
+      batch.insert('arabic_alphabet', {
+        'letter': data[i][0], 'name_bn': data[i][1], 'sound_bn': data[i][2], 'sort_order': i,
+      });
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<void> _importBundledArabicText(Database db) async {

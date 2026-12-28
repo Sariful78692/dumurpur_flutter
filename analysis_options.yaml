@@ -10,6 +10,10 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  errors:
+    # Flutter SDK currently reports material.dart APIs as deprecated in this
+    # project; keep these compatibility warnings from appearing as errors.
+    deprecated_member_use: ignore
   exclude:
     - build/**
     - android/**

@@ -23,4 +23,7 @@ Future<void> migrateQuranSchema(Database db, int oldVersion, int newVersion) asy
   if (oldVersion < 1 && newVersion >= 1) {
     await createQuranSchema(db);
   }
+  if (oldVersion < 2 && newVersion >= 2) {
+    await db.execute(createArabicAlphabet);
+  }
 }

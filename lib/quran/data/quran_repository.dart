@@ -12,6 +12,7 @@ class QuranRepository {
   final QuranDatabase database;
 
   Future<List<Surah>> getSurahs() async => (await (await database.database).query('surahs', orderBy: 'sort_order')).map(Surah.fromMap).toList();
+  Future<List<Map<String, Object?>>> getArabicAlphabet() async => (await (await database.database).query('arabic_alphabet', orderBy: 'sort_order'));
   Future<List<Juz>> getJuz() async => (await (await database.database).query('juz', orderBy: 'sort_order')).map(Juz.fromMap).toList();
   Future<List<Ayah>> getAyahsForSurah(int surahNumber) async => (await (await database.database).query('ayahs', where: 'surah_number = ?', whereArgs: [surahNumber], orderBy: 'ayah_number')).map(Ayah.fromMap).toList();
   Future<List<Map<String, Object?>>> getArabicAyahsForSurah(int surahNumber) async => (await (await database.database).rawQuery('SELECT ayahs.ayah_number, ayah_texts.arabic_text FROM ayahs INNER JOIN ayah_texts ON ayah_texts.ayah_id = ayahs.id WHERE ayahs.surah_number = ? ORDER BY ayahs.ayah_number', [surahNumber]));

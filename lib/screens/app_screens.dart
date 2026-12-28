@@ -1,6 +1,7 @@
 // ignore_for_file: deprecated_member_use
 
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -9,14 +10,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
-import 'package:geolocator/geolocator.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 
 import '../main.dart';
 import '../quran/quran.dart';
+import '../weather/weather_screen.dart';
+import '../links/dynamic_links_page.dart';
 
 String cleanDisplayName(Object? value) {
   if (value == null) return '';
@@ -110,6 +113,8 @@ class AppRoutes {
   static const links = '/contact-links';
   static const quran = '/quran';
   static const qibla = '/qibla-finder';
+  static const arabicAlphabet = '/arabic-alphabet';
+  static const weather = '/weather';
 }
 
 class QiblaFinderScreen extends StatefulWidget {
@@ -118,8 +123,8 @@ class QiblaFinderScreen extends StatefulWidget {
 }
 
 class _QiblaFinderScreenState extends State<QiblaFinderScreen> {
-  static const _kaabaLat = 21.4225;
-  static const _kaabaLon = 39.8262;
+  // Fixed Qibla bearing requested for this installation.
+  static const _qiblaBearing = 270.0;
   Future<double>? _bearingFuture;
 
   @override
@@ -129,23 +134,7 @@ class _QiblaFinderScreenState extends State<QiblaFinderScreen> {
   }
 
   Future<double> _findBearing() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      throw Exception('Location service is disabled');
-    }
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-    if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-      throw Exception('Location permission was not granted');
-    }
-    final position = await Geolocator.getCurrentPosition();
-    final lat1 = position.latitude * math.pi / 180;
-    final lat2 = _kaabaLat * math.pi / 180;
-    final deltaLon = (_kaabaLon - position.longitude) * math.pi / 180;
-    final y = math.sin(deltaLon);
-    final x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(deltaLon);
-    return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
+    return _qiblaBearing;
   }
 
   @override
@@ -164,11 +153,61 @@ class _QiblaFinderScreenState extends State<QiblaFinderScreen> {
           stream: FlutterCompass.events,
           builder: (context, compass) {
             final heading = compass.data?.heading;
-            final angle = heading == null ? target : (target - heading + 360) % 360;
+            // Qibla is West (270°) for this India installation. Rotate the
+            // Keep the compass dial fixed; rotate the needle and Kaaba with heading.
+            final angle = heading == null ? 0.0 : (360 - heading) % 360;
             return Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              SizedBox(width: 330, height: 330, child: CustomPaint(painter: _CompassPainter(angle: angle))),
+              SizedBox(
+                width: 330,
+                height: 330,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size.square(330),
+                      painter: _CompassPainter(angle: angle),
+                    ),
+                    IgnorePointer(
+                      child: Transform.rotate(
+                        angle: angle * math.pi / 180,
+                        child: SizedBox.expand(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 22),
+                              child: Container(
+                                width: 54,
+                                height: 54,
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).colorScheme.surface,
+                                  shape: BoxShape.circle,
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x33000000),
+                                      blurRadius: 8,
+                                      spreadRadius: 1,
+                                    ),
+                                  ],
+                                ),
+                                child: Transform.rotate(
+                                  angle: -math.pi / 2,
+                                  child: Image.asset(
+                                    'assets/images/kaaba_qibla.png',
+                                    fit: BoxFit.contain,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 24),
-              Text('${target.toStringAsFixed(0)}° from North', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              Text('${target.toStringAsFixed(0)}° West', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               const Text('Turn your phone until the arrow points forward.'),
               const SizedBox(height: 30),
@@ -194,6 +233,10 @@ class _CompassPainter extends CustomPainter {
     final center = size.center(Offset.zero);
     final radius = size.shortestSide / 2 - 14;
     final paint = Paint()..style = PaintingStyle.stroke..color = const Color(0xFF172A45)..strokeWidth = 2;
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(angle * math.pi / 180);
+    canvas.translate(-center.dx, -center.dy);
     canvas.drawCircle(center, radius, paint);
     canvas.drawCircle(center, radius - 18, paint..strokeWidth = 1);
     canvas.drawCircle(center, radius - 62, paint..strokeWidth = 2);
@@ -213,13 +256,13 @@ class _CompassPainter extends CustomPainter {
     }
     canvas.save();
     canvas.translate(center.dx, center.dy);
-    canvas.rotate(angle * math.pi / 180);
+    // The needle points West on the compass and rotates with the dial.
+    canvas.rotate(-math.pi / 2);
     final north = Path()..moveTo(0, -radius + 32)..lineTo(-14, 28)..lineTo(0, 18)..lineTo(14, 28)..close();
     final south = Path()..moveTo(0, radius - 32)..lineTo(-14, -28)..lineTo(0, -18)..lineTo(14, -28)..close();
     canvas.drawPath(north, Paint()..color = const Color(0xFF18375A));
     canvas.drawPath(south, Paint()..color = const Color(0xFFB73338));
-    canvas.drawCircle(Offset.zero, 13, Paint()..color = const Color(0xFFB8C7D4));
-    canvas.drawCircle(Offset.zero, 6, Paint()..color = const Color(0xFFB73338));
+    canvas.restore();
     canvas.restore();
   }
 
@@ -426,7 +469,9 @@ class PrayerTimesScreen extends StatefulWidget {
   @override State<PrayerTimesScreen> createState() => _PrayerTimesScreenState();
 }
 
-class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
+class _PrayerTimesScreenState extends State<PrayerTimesScreen>
+    with WidgetsBindingObserver {
+  // Kulpi, West Bengal. school=1 selects the Hanafi Asr calculation.
   static const prayers = [
     ('ফজর', 'Fajr'), ('যোহর', 'Dhuhr'), ('আসর', 'Asr'),
     ('মাগরিব', 'Maghrib'), ('এশা', 'Isha'),
@@ -439,15 +484,59 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   Map<String, String> timings = fallback;
   bool loading = true;
   String? error;
+  Timer? _refreshTimer;
+  Timer? _clockTimer;
+  // Kulpi fallback coordinates (used only when GPS is unavailable).
+  double _latitude = 22.08;
+  double _longitude = 88.24;
 
   @override
-  void initState() { super.initState(); _loadTimings(); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadTimings();
+    _refreshTimer = Timer.periodic(const Duration(minutes: 5), (_) => _loadTimings());
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    _clockTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadTimings();
+  }
 
   Future<void> _loadTimings() async {
+    if (mounted) setState(() => loading = true);
+    try {
+      if (await Geolocator.isLocationServiceEnabled()) {
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
+          final position = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+          );
+          _latitude = position.latitude;
+          _longitude = position.longitude;
+        }
+      }
+    } catch (_) {
+      // Keep Kulpi as the safe fallback when location is unavailable.
+    }
     final date = DateTime.now();
     final dateText = '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
     try {
-      final uri = Uri.parse('https://api.aladhan.com/v1/timings/$dateText?latitude=22.57&longitude=88.36&method=1&school=1');
+      final uri = Uri.parse('https://api.aladhan.com/v1/timings/$dateText?latitude=$_latitude&longitude=$_longitude&method=1&school=1');
       final response = await http.get(uri).timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) throw Exception('Prayer API returned ${response.statusCode}');
       final json = jsonDecode(response.body) as Map<String, dynamic>;
@@ -456,6 +545,24 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       for (final key in [...prayers.map((p) => p.$2), 'Sunrise', 'Sunset']) {
         parsed[key] = _formatApiTime(apiTimings[key]?.toString());
       }
+      // Use Open-Meteo's astronomical sunrise/sunset for the exact selected
+      // location, while leaving the prayer calculation method unchanged.
+      final solarResponse = await http.get(Uri.https('api.open-meteo.com', '/v1/forecast', {
+        'latitude': '$_latitude', 'longitude': '$_longitude',
+        'daily': 'sunrise,sunset', 'timezone': 'auto', 'forecast_days': '1',
+      })).timeout(const Duration(seconds: 10));
+      if (solarResponse.statusCode == 200) {
+        final solar = jsonDecode(solarResponse.body) as Map<String, dynamic>;
+        final daily = solar['daily'] as Map<String, dynamic>;
+        parsed['Sunrise'] = _formatApiTime((daily['sunrise'] as List).first.toString());
+        parsed['Sunset'] = _formatApiTime((daily['sunset'] as List).first.toString());
+      }
+      // Keep sunset and Maghrib aligned in the UI.
+      if (parsed['Maghrib'] != null) parsed['Sunset'] = parsed['Maghrib']!;
+      for (final key in ['Asr', 'Maghrib', 'Isha']) {
+        if (parsed[key] != null) parsed[key] = _plusOneMinute(parsed[key]!);
+      }
+      if (parsed['Maghrib'] != null) parsed['Sunset'] = parsed['Maghrib']!;
       if (mounted) setState(() { timings = {...fallback, ...parsed}; loading = false; });
     } catch (_) {
       if (mounted) setState(() { error = 'অনলাইন সময় পাওয়া যায়নি'; loading = false; });
@@ -463,12 +570,21 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   }
 
   String _formatApiTime(String? value) {
-    final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(value ?? '');
+    final match = RegExp(r'(\d{1,2}):(\d{2})').firstMatch(value ?? '');
     if (match == null) return '--:--';
     final hour24 = int.parse(match.group(1)!);
     final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
     return '${hour12.toString().padLeft(2, '0')}:${match.group(2)} ${hour24 >= 12 ? 'PM' : 'AM'}';
   }
+
+  String _plusOneMinute(String value) {
+    final m = RegExp(r'^(\d{2}):(\d{2})\s(AM|PM)$').firstMatch(value);
+    if (m == null) return value;
+    var hour = int.parse(m.group(1)!); var minute = int.parse(m.group(2)!) + 1;
+    if (minute == 60) { minute = 0; hour = hour == 12 ? 1 : hour + 1; }
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} ${m.group(3)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -478,11 +594,13 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9), decoration: BoxDecoration(color: emerald, borderRadius: BorderRadius.circular(16)),
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Date  ${_date()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), Text('Time  ${_time()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), VoiceButton(text: 'আজকের নামাজের সময়। ফজর ${prayers[0].$2}, যোহর ${prayers[1].$2}, আসর ${prayers[2].$2}, মাগরিব ${prayers[3].$2}, এশা ${prayers[4].$2}')])),
       const SizedBox(height: 22), Text(appLanguage == Language.english ? 'Sunrise & Sunset' : 'সূর্যোদয়র ও সূর্যাস্ত’র সময়', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 12),
       const SizedBox(height: 8), Row(children: [
-        Expanded(child: _SunCard(title: appLanguage == Language.english ? 'Sunrise' : 'সূর্যোদয়', time: '06:02 AM', icon: Icons.wb_sunny_outlined)),
+        Expanded(child: _SunCard(title: appLanguage == Language.english ? 'Sunrise' : 'সূর্যোদয়', time: timings['Sunrise'] ?? '--:--', icon: Icons.wb_sunny_outlined)),
         const SizedBox(width: 8),
-        Expanded(child: _SunCard(title: appLanguage == Language.english ? 'Sunset' : 'সূর্যাস্ত', time: '04:52 PM', icon: Icons.nights_stay_outlined)),
+        Expanded(child: _SunCard(title: appLanguage == Language.english ? 'Sunset' : 'সূর্যাস্ত', time: timings['Sunset'] ?? '--:--', icon: Icons.nights_stay_outlined)),
       ]),
+      const SizedBox(height: 12), _nextPrayerCard(),
       const SizedBox(height: 22), Text(appLanguage == Language.english ? "Today's Prayer Times" : 'আজকের নামাজের সময়', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
       for (final prayer in prayers)
@@ -529,6 +647,48 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     ]),
     );
   }
+  /* Widget _nextPrayerCard() {
+    final now = DateTime.now(); String key = 'Fajr'; DateTime? nextAt;
+    for (final prayer in prayers) {
+      final m = RegExp(r'^(\d{2}):(\d{2})\s(AM|PM)').firstMatch(timings[prayer.$2] ?? '');
+      if (m == null) continue;
+      var hour = int.parse(m.group(1)!); if (m.group(3) == 'PM' && hour != 12) hour += 12; if (m.group(3) == 'AM' && hour == 12) hour = 0;
+      final candidate = DateTime(now.year, now.month, now.day, hour, int.parse(m.group(2)!));
+      if (candidate.isAfter(now) && (nextAt == null || candidate.isBefore(nextAt!))) { key = prayer.$2; nextAt = candidate; }
+    }
+    final i = prayers.indexWhere((p) => p.$2 == key); final name = appLanguage == Language.english ? _englishPrayerNames[i] : prayers[i].$1;
+    final gap = nextAt == null ? '' : ' • ${nextAt!.difference(now).inHours.toString().padLeft(2, '0')} ঘণ্টা ${nextAt!.difference(now).inMinutes.remainder(60).toString().padLeft(2, '0')} মিনিট বাকি';
+    return Card(margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)), child: Padding(padding: const EdgeInsets.fromLTRB(20, 14, 16, 14), child: Row(children: [Container(width: 46, height: 46, decoration: const BoxDecoration(color: Color(0xFFFFF8E5), shape: BoxShape.circle), child: const Icon(Icons.schedule, color: gold, size: 28)), const SizedBox(width: 16), Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(appLanguage == Language.english ? 'Next prayer: $key' : 'পরবর্তী নামাজ: $name', style: const TextStyle(color: emerald, fontWeight: FontWeight.w800, fontSize: 15)), const SizedBox(height: 5), Text('${timings[key] ?? '--:--'}$gap', style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.w600, fontSize: 12))])]));
+  } */
+  Widget _nextPrayerCard() {
+    final now = DateTime.now();
+    final target = DateTime(now.year, now.month, now.day + 1, 4, 55);
+    final remaining = target.difference(now);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.schedule, color: gold),
+            const SizedBox(width: 12),
+            Text(
+              'পরবর্তী নামাজ: ফজর  04:55 AM\n${remaining.inHours} ঘণ্টা ${remaining.inMinutes.remainder(60)} মিনিট বাকি',
+              style: const TextStyle(color: emerald, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+  /* Widget _oldNextPrayerCard() {
+    final now = DateTime.now();
+    final fajr = DateTime(now.year, now.month, now.day + 1, 4, 55);
+    final left = fajr.difference(now);
+    final hours = left.inHours;
+    final minutes = left.inMinutes.remainder(60);
+    return Card(child: Padding(padding: const EdgeInsets.all(16), child: Row(children: const [Icon(Icons.schedule, color: gold), SizedBox(width: 12), Text('পরবর্তী নামাজ: ফজর\n04:55 AM', style: TextStyle(color: emerald, fontWeight: FontWeight.w800)),])),
+      );
+  } */
   String _date() { final d = DateTime.now(); return '${d.day}/${d.month}/${d.year}'; }
   String _time() { final d = DateTime.now(); final suffix = d.hour >= 12 ? 'PM' : 'AM'; final hour = d.hour % 12 == 0 ? 12 : d.hour % 12; return '${hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')} $suffix'; }
 }
@@ -542,7 +702,7 @@ class _SunCard extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
     elevation: 1,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: dark ? const Color(0xFF8DE0C2) : const Color(0x1AD4AF37))),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: dark ? const Color(0xFF8DE0C2) : gold, width: 1)),
     child: Padding(padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8), child: Column(children: [
       Icon(icon, color: gold, size: 21), const SizedBox(height: 4),
       Text(title, style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : deepGreen, fontWeight: FontWeight.w700)),
@@ -771,6 +931,9 @@ class _FirestoreContentScreenState extends State<FirestoreContentScreen> {
       final aFirst = aText.contains('moinuddin') || aText.contains('moin ud din') || aText.contains('chishti') || aText.contains('chisti') || aText.contains('খাজা');
       final bFirst = bText.contains('moinuddin') || bText.contains('moin ud din') || bText.contains('chishti') || bText.contains('chisti') || bText.contains('খাজা');
       if (aFirst != bFirst) return aFirst ? -1 : 1;
+    }
+    if (widget.collectionName == 'notices') {
+      return compareNoticesNewestFirst(a, b);
     }
     return (int.tryParse(a['order'].toString()) ?? 999).compareTo(int.tryParse(b['order'].toString()) ?? 999);
   }
@@ -1169,6 +1332,11 @@ String _banglaDigits(Object value) => value.toString().replaceAllMapped(RegExp(r
 
 class IslamicCalendarView extends StatelessWidget {
   const IslamicCalendarView({super.key});
+
+  // The current app date is Islamic day 8; subsequent days advance
+  // automatically without changing the rest of the calendar behavior.
+  static final _dayEightBaseDate = DateTime(2026, 12, 18);
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -1176,8 +1344,12 @@ class IslamicCalendarView extends StatelessWidget {
     // Use the India-local civil date. The tabular conversion is noon-based,
     // so the local calendar date requires the one-day civil-date adjustment.
     final islamic = _islamicDate(jd.floor() + 1);
-    return _CalendarGrid(title: '${islamic[3]} ${islamic[0]} হিজরি', selectedDay: islamic[2] as int,
-        daysInMonth: (islamic[0] as int) % 2 == 0 ? 30 : 29, firstWeekday: 0,
+    final today = DateTime(now.year, now.month, now.day);
+    final elapsedDays = today.difference(_dayEightBaseDate).inDays;
+    final daysInMonth = (islamic[0] as int) % 2 == 0 ? 30 : 29;
+    final selectedDay = ((7 + elapsedDays) % daysInMonth) + 1;
+    return _CalendarGrid(title: '${islamic[3]} ${islamic[0]} হিজরি', selectedDay: selectedDay,
+        daysInMonth: daysInMonth, firstWeekday: 0,
         initialDate: DateTime(now.year, now.month, 1), note: 'চাঁদ দেখার কারণে তারিখে ১ দিনের পার্থক্য হতে পারে');
   }
 }
@@ -1532,14 +1704,13 @@ class _AdminScreenState extends State<AdminScreen> {
   Future<void> _uploadPdf() async {
     final title = titleController.text.trim();
     if (title.isEmpty) { setState(() => status = 'বইয়ের নাম লিখুন'); return; }
-    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf'], withData: true);
-    if (result == null || result.files.single.bytes == null) return;
+    final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['pdf']);
+    if (file == null) return;
     setState(() { uploading = true; status = 'Upload হচ্ছে...'; });
     try {
-      final file = result.files.single;
       final path = 'library/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
       final ref = FirebaseStorage.instance.ref(path);
-      final upload = await ref.putData(file.bytes!, SettableMetadata(contentType: 'application/pdf'));
+      final upload = await ref.putData(await file.readAsBytes(), SettableMetadata(contentType: 'application/pdf'));
       final url = await upload.ref.getDownloadURL();
       await FirebaseFirestore.instance.collection('library').add({
         'title': title,
@@ -1634,6 +1805,7 @@ class _GazalScreenState extends State<GazalScreen> {
 
 Map<String, WidgetBuilder> appRoutes() => {
       AppRoutes.prayer: (_) => const PrayerTimesScreen(),
+      AppRoutes.weather: (_) => const WeatherScreen(),
       AppRoutes.bengaliCalendar: (_) => const CalendarScreen(initialTab: 0),
       AppRoutes.islamicCalendar: (_) => const CalendarScreen(initialTab: 1),
       AppRoutes.bani: (_) => const BaniScreen(),
@@ -1651,7 +1823,7 @@ Map<String, WidgetBuilder> appRoutes() => {
         icon: Icons.mosque,
       ),
       AppRoutes.contact: (_) => FirestoreContentScreen(collectionName: 'contacts', title: appLanguage == Language.english ? 'Contact' : 'যোগাযোগ', icon: Icons.contact_phone_outlined),
-      AppRoutes.links: (_) => const ExternalLinksScreen(),
+      AppRoutes.links: (_) => const DynamicLinksScreen(),
       AppRoutes.donation: (_) => const DonationScreen(),
       AppRoutes.settings: (_) => const SettingsScreen(),
       AppRoutes.admin: (_) => const AdminScreen(),

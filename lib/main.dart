@@ -13,17 +13,53 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:http/http.dart' as http;
+import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 import 'package:sqflite_common/sqflite.dart' show databaseFactory;
 
 import 'firebase_options.dart';
 import 'screens/app_screens.dart';
+import 'quran/quran.dart';
 
 const emerald = Color(0xFF075B43);
 const deepGreen = Color(0xFF064735);
 const gold = Color(0xFFD4AF37);
 const background = Color(0xFFF8FAF7);
 bool firebaseReady = false;
+
+DateTime? noticeDateValue(Object? value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+  if (value is num) return DateTime.fromMillisecondsSinceEpoch(value.toInt());
+  final text = value?.toString().trim() ?? '';
+  if (text.isEmpty) return null;
+  final iso = DateTime.tryParse(text);
+  if (iso != null) return iso;
+  final match = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(text);
+  if (match == null) return null;
+  return DateTime(int.parse(match.group(3)!), int.parse(match.group(2)!), int.parse(match.group(1)!));
+}
+
+int compareNoticesNewestFirst(Map<String, dynamic> a, Map<String, dynamic> b) {
+  DateTime? dateOf(Map<String, dynamic> item) {
+    for (final field in const ['dateAdded', 'createdAt', 'updatedAt', 'timestamp', 'publishedAt', 'date']) {
+      final date = noticeDateValue(item[field]);
+      if (date != null) return date;
+    }
+    return null;
+  }
+  final aDate = dateOf(a), bDate = dateOf(b);
+  if (aDate != null || bDate != null) {
+    if (aDate == null) return 1;
+    if (bDate == null) return -1;
+    return bDate.compareTo(aDate);
+  }
+  final aOrder = int.tryParse(a['order']?.toString() ?? '') ?? 999;
+  final bOrder = int.tryParse(b['order']?.toString() ?? '') ?? 999;
+  return aOrder.compareTo(bOrder);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -238,7 +274,10 @@ class _DarbarAppState extends State<DarbarApp> {
         elevation: 2,
         shadowColor: Colors.black26,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: gold, width: 1),
+        ),
       ),
     ),
     darkTheme: ThemeData(
@@ -533,17 +572,21 @@ class _DashboardState extends State<Dashboard> {
                   delegate: SliverChildListDelegate([
                     _welcome(),
                     const SizedBox(height: 24),
-                    Header(s.today, s.all),
+                    Header(s.today, null),
                     const SizedBox(height: 12),
                     _features(),
                     const SizedBox(height: 24),
-                    Header(s.prayers, s.all),
+                    Header(s.prayers, null),
                     const SizedBox(height: 12),
                     const PrayerCard(),
                     const SizedBox(height: 24),
                     RamadanChartCard(language: _language),
                     const SizedBox(height: 24),
-                    Header(s.latest, s.all),
+                    Header(
+                      s.latest,
+                      s.all,
+                      onTap: () => Navigator.pushNamed(context, AppRoutes.notices),
+                    ),
                     const SizedBox(height: 12),
                     FirebaseNotice(language: _language),
                     const SizedBox(height: 24),
@@ -565,11 +608,14 @@ class _DashboardState extends State<Dashboard> {
     ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
-      onDestinationSelected: (v) {
+      onDestinationSelected: (v) async {
         setState(() => tab = v);
-        if (v == 1) Navigator.pushNamed(context, AppRoutes.pdfLibrary);
-        if (v == 2) Navigator.pushNamed(context, AppRoutes.notices);
-        if (v == 3) Navigator.pushNamed(context, AppRoutes.settings);
+        if (v == 0) return;
+        final navigator = Navigator.of(context);
+        if (v == 1) await navigator.pushNamed(AppRoutes.pdfLibrary);
+        if (v == 2) await navigator.pushNamed(AppRoutes.notices);
+        if (v == 3) await navigator.pushNamed(AppRoutes.settings);
+        if (mounted) setState(() => tab = 0);
       },
       destinations: [
         NavigationDestination(
@@ -711,12 +757,15 @@ class _DashboardState extends State<Dashboard> {
     crossAxisCount: MediaQuery.sizeOf(context).width < 360 ? 2 : 4,
     mainAxisSpacing: 8,
     crossAxisSpacing: 8,
-    childAspectRatio: MediaQuery.sizeOf(context).width < 360 ? 2.0 : 1.18,
+    childAspectRatio: MediaQuery.sizeOf(context).width < 360 ? 1.45 : 0.9,
     children: [
       Feature(Icons.mosque, 'দরবার পরিচিতি', route: AppRoutes.about),
       Feature(Icons.access_time, 'নামাজের সময়সূচী', route: AppRoutes.prayer),
+      Feature(Icons.cloud_outlined, 'আবহাওয়া', route: AppRoutes.weather),
       Feature(Icons.self_improvement, 'নামাজ শিক্ষা', route: AppRoutes.namaz),
-      Feature(Icons.menu_book, 'কোরআন শরীফ', route: AppRoutes.quran),
+      Feature(Icons.menu_book, 'কুরআন শরীফ', route: AppRoutes.quran),
+      Feature(Icons.school_outlined, 'আরবি অক্ষর শিক্ষা', route: AppRoutes.arabicAlphabet),
+      Feature(Icons.auto_stories, 'কানজুল ঈমান', route: '/kanzul-iman'),
       Feature(
         Icons.calendar_month,
         'ক্যালেন্ডার',
@@ -741,30 +790,37 @@ class _DashboardState extends State<Dashboard> {
     ],
   );
   Widget _quote() => Builder(
-    builder: (context) => Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.format_quote, color: gold, size: 30),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'আল্লাহর স্মরণেই অন্তরের প্রকৃত প্রশান্তি নিহিত।',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFF1F7F4)
-                      : deepGreen,
+    builder: (context) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => Navigator.pushNamed(context, AppRoutes.bani),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.format_quote, color: gold, size: 30),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'আল্লাহর স্মরণেই অন্তরের প্রকৃত প্রশান্তি নিহিত।',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: dark ? const Color(0xFFF1F7F4) : deepGreen,
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, color: dark ? const Color(0xFF8DE0C2) : emerald),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
   String _date() {
     final d = DateTime.now();
@@ -780,9 +836,10 @@ class _DashboardState extends State<Dashboard> {
 }
 
 class Header extends StatelessWidget {
-  const Header(this.title, this.action, {super.key});
+  const Header(this.title, this.action, {this.onTap, super.key});
   final String title;
   final String? action;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext c) => Row(
     children: [
@@ -796,13 +853,16 @@ class Header extends StatelessWidget {
       ),
       if (action != null) ...[
         const SizedBox(width: 8),
-        Text(
-          action!,
-          style: TextStyle(
-            color: Theme.of(c).brightness == Brightness.dark
-                ? const Color(0xFF8DE0C2)
-                : emerald,
-            fontWeight: FontWeight.w700,
+        GestureDetector(
+          onTap: onTap,
+          child: Text(
+            action!,
+            style: TextStyle(
+              color: Theme.of(c).brightness == Brightness.dark
+                  ? const Color(0xFF8DE0C2)
+                  : emerald,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       ],
@@ -835,6 +895,7 @@ class Feature extends StatelessWidget {
               switch (route) {
                 AppRoutes.about => 'Darbar Info',
                 AppRoutes.prayer => 'Prayer',
+                AppRoutes.weather => 'Weather',
                 AppRoutes.namaz => 'Prayer Learning',
                 AppRoutes.bengaliCalendar => 'Calendar',
                 AppRoutes.bani => 'Bani',
@@ -845,6 +906,7 @@ class Feature extends StatelessWidget {
                 AppRoutes.links => 'Links',
                 AppRoutes.notices => 'Notices',
                 AppRoutes.quran => 'The Holy Quran',
+                '/kanzul-iman' => 'Kanzul Iman',
                 _ => label,
               })
         : label;
@@ -860,9 +922,32 @@ class Feature extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.pushNamed(context, route),
+        onTap: () {
+          if (route == '/kanzul-iman') {
+            launchUrl(
+              Uri.parse('https://drive.google.com/file/d/1zgR1hensyiVHU2h0wk-Wmlsfbayx-UdR/view?usp=sharing'),
+              mode: LaunchMode.externalApplication,
+            );
+          } else if (route == AppRoutes.quran) {
+            // Open Quran directly so route lookup or other dashboard work
+            // cannot delay the tap response.
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => QuranScreen(english: appLanguage == Language.english),
+              ),
+            );
+          } else if (route == AppRoutes.arabicAlphabet) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ArabicAlphabetScreen()),
+            );
+          } else {
+            Navigator.pushNamed(context, route);
+          }
+        },
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -878,16 +963,18 @@ class Feature extends StatelessWidget {
                 child: Icon(icon, color: iconColor, size: 20),
               ),
               const SizedBox(height: 4),
-              Text(
+              Flexible(
+                child: Text(
                 displayLabel,
                 maxLines: 2,
                 textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   height: 1.1,
                   fontWeight: FontWeight.w700,
                   color: labelColor,
+                ),
                 ),
               ),
             ],
@@ -975,7 +1062,7 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
       };
       for (final month in months) {
         final uri = Uri.parse(
-          'https://api.aladhan.com/v1/calendar/${month.year}/${month.month}?latitude=22.57&longitude=88.36&method=1&school=1',
+          'https://api.aladhan.com/v1/calendar/${month.year}/${month.month}?latitude=21.88&longitude=88.18&method=1&school=1',
         );
         final response = await http
             .get(uri)
@@ -1206,6 +1293,9 @@ class _PrayerCardState extends State<PrayerCard> {
   Map<String, String> times = _fallback;
   Timer? _countdownTimer;
   DateTime _now = DateTime.now();
+  // Kulpi fallback coordinates (used only when GPS is unavailable).
+  double _latitude = 22.08;
+  double _longitude = 88.24;
   static const _prayerKeys = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
   static const _prayerLabelsBn = ['ফজর', 'যোহর', 'আসর', 'মাগরিব', 'এশা'];
   static const _prayerLabelsEn = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
@@ -1294,6 +1384,21 @@ class _PrayerCardState extends State<PrayerCard> {
   }
 
   Future<void> _load() async {
+    try {
+      if (await Geolocator.isLocationServiceEnabled()) {
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
+          final position = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+          );
+          _latitude = position.latitude;
+          _longitude = position.longitude;
+        }
+      }
+    } catch (_) {}
     final date = DateTime.now();
     final value =
         '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
@@ -1301,7 +1406,7 @@ class _PrayerCardState extends State<PrayerCard> {
       final response = await http
           .get(
             Uri.parse(
-              'https://api.aladhan.com/v1/timings/$value?latitude=22.57&longitude=88.36&method=1&school=1',
+              'https://api.aladhan.com/v1/timings/$value?latitude=$_latitude&longitude=$_longitude&method=1&school=1',
             ),
           )
           .timeout(const Duration(seconds: 10));
@@ -1453,33 +1558,77 @@ class Prayer extends StatelessWidget {
 class FirebaseNotice extends StatelessWidget {
   const FirebaseNotice({required this.language, super.key});
   final Language language;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseReady) {
+      return Card(child: ListTile(title: Text(language == Language.english ? 'No notices available' : 'কোনো নোটিশ নেই')));
+    }
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('notices').snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          debugPrint('Notice stream error: ${snapshot.error}');
+          return Card(child: ListTile(title: Text(language == Language.english ? 'Unable to load notices' : 'নোটিশ লোড করা যায়নি')));
+        }
+        if (!snapshot.hasData) {
+          return const Card(child: ListTile(title: Text('লোড হচ্ছে…')));
+        }
+        final docs = snapshot.data!.docs
+            .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
+            .toList()
+          ..sort(compareNoticesNewestFirst);
+        if (docs.isEmpty) {
+          return Card(child: ListTile(title: Text(language == Language.english ? 'No notices available' : 'কোনো নোটিশ নেই')));
+        }
+        final data = docs.first;
+        final title = (data['noticeTitle'] ?? data['title'] ?? data['name'] ?? data['label'] ?? data['heading'] ?? data['notice'] ?? data['message'] ?? data['body'] ?? data['text'] ?? data['content'] ?? data['description'] ?? '').toString().trim();
+        final date = noticeDateValue(data['dateAdded'] ?? data['date']);
+        final dateText = date == null
+            ? data['date']?.toString()
+            : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        return Card(child: ListTile(
+          leading: const CircleAvatar(backgroundColor: Color(0x1AD4AF37), child: Icon(Icons.campaign_outlined, color: gold)),
+          title: Text(title.isEmpty ? (language == Language.english ? 'No notices available' : 'কোনো নোটিশ নেই') : title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: dark ? const Color(0xFFF1F7F4) : deepGreen)),
+          subtitle: dateText == null ? null : Text(dateText),
+          trailing: Icon(Icons.chevron_right, color: dark ? const Color(0xFF8DE0C2) : emerald),
+          onTap: () => Navigator.pushNamed(context, AppRoutes.notices),
+        ));
+      },
+    );
+  }
+}
+
+class LegacyFirebaseNotice extends StatelessWidget {
+  const LegacyFirebaseNotice({required this.language, super.key});
+  final Language language;
   Future<List<Map<String, dynamic>>> _loadNotices() async {
     final prefs = await SharedPreferences.getInstance();
-    List<Map<String, dynamic>> cached = [];
-    final cachedJson = prefs.getString('cache_notices');
-    if (cachedJson != null) {
-      try {
-        cached = (jsonDecode(cachedJson) as List)
-            .map((item) => Map<String, dynamic>.from(item))
-            .toList();
-      } catch (_) {}
-    }
+    final fresh = <Map<String, dynamic>>[];
+    final notices = <Map<String, dynamic>>[];
     for (final collection in const ['notices', 'notifications', 'notice']) {
       try {
         final snap = await FirebaseFirestore.instance
             .collection(collection)
             .limit(50)
             .get();
-        if (snap.docs.isNotEmpty) {
-          final fresh = snap.docs
-              .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
-              .toList();
-          await prefs.setString('cache_notices', jsonEncode(fresh));
-          return fresh;
-        }
+        final rows = snap.docs
+            .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+            .toList();
+        // The notices page uses the `notices` collection. Prefer it so an
+        // unrelated notification cannot hide the latest actual notice.
+        if (collection == 'notices') notices.addAll(rows);
+        fresh.addAll(rows);
       } catch (_) {}
     }
-    return cached;
+    final result = notices.isNotEmpty ? notices : fresh;
+    if (result.isNotEmpty) {
+      return result;
+    }
+    // Firebase has no current notice, so do not show stale cached content.
+    await prefs.remove('cache_notices');
+    return <Map<String, dynamic>>[];
   }
 
   @override
@@ -1489,9 +1638,18 @@ class FirebaseNotice extends StatelessWidget {
         builder: (context, snapshot) {
           final docs = (snapshot.data ?? []).toList()
             ..sort((a, b) {
-              final aDate = a['createdAt'];
-              final bDate = b['createdAt'];
-              if (aDate is Timestamp && bDate is Timestamp) {
+              DateTime? dateOf(Map<String, dynamic> item) {
+                final value = item['createdAt'] ?? item['updatedAt'] ??
+                    item['timestamp'] ?? item['publishedAt'] ?? item['date'];
+                if (value is Timestamp) return value.toDate();
+                if (value is DateTime) return value;
+                return DateTime.tryParse(value?.toString() ?? '');
+              }
+              final aDate = dateOf(a);
+              final bDate = dateOf(b);
+              if (aDate != null || bDate != null) {
+                if (aDate == null) return 1;
+                if (bDate == null) return -1;
                 return bDate.compareTo(aDate);
               }
               final aOrder = int.tryParse(a['order']?.toString() ?? '') ?? 0;
@@ -1500,10 +1658,15 @@ class FirebaseNotice extends StatelessWidget {
             });
           final data = docs.isNotEmpty ? docs.first : <String, dynamic>{};
           final title =
-              (data['title'] ??
+              (data['noticeTitle'] ??
+                      data['title'] ??
                       data['name'] ??
+                      data['label'] ??
                       data['heading'] ??
                       data['notice'] ??
+                      data['message'] ??
+                      data['body'] ??
+                      data['text'] ??
                       data['content'] ??
                       data['description'] ??
                       '')
@@ -1511,7 +1674,7 @@ class FirebaseNotice extends StatelessWidget {
                   .trim();
           final shown = title.isEmpty
               ? (language == Language.english
-                    ? 'Fatehar Niyamaboli'
+                    ? 'No notices available'
                     : 'ফাতেহার নিয়মাবলি')
               : title;
           final dark = Theme.of(context).brightness == Brightness.dark;
@@ -1541,7 +1704,19 @@ class FirebaseNotice extends StatelessWidget {
                 Icons.chevron_right,
                 color: dark ? const Color(0xFF8DE0C2) : emerald,
               ),
-              onTap: () => Navigator.pushNamed(context, AppRoutes.notices),
+              onTap: data.isEmpty
+                  ? null
+                  : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => FirestoreContentScreen(
+                            collectionName: 'notices',
+                            title: language == Language.english
+                                ? 'Notices'
+                                : 'নোটিশ',
+                            icon: Icons.notifications_outlined,
+                          ),
+                        ),
+                      ),
             ),
           );
         },
