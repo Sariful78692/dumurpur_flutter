@@ -1335,7 +1335,7 @@ class IslamicCalendarView extends StatelessWidget {
 
   // The current app date is Islamic day 8; subsequent days advance
   // automatically without changing the rest of the calendar behavior.
-  static final _dayEightBaseDate = DateTime(2026, 12, 18);
+  static final _rajabNineteenDate = DateTime(2026, 12, 28);
 
   @override
   Widget build(BuildContext context) {
@@ -1345,9 +1345,9 @@ class IslamicCalendarView extends StatelessWidget {
     // so the local calendar date requires the one-day civil-date adjustment.
     final islamic = _islamicDate(jd.floor() + 1);
     final today = DateTime(now.year, now.month, now.day);
-    final elapsedDays = today.difference(_dayEightBaseDate).inDays;
-    final daysInMonth = (islamic[0] as int) % 2 == 0 ? 30 : 29;
-    final selectedDay = ((7 + elapsedDays) % daysInMonth) + 1;
+    final elapsedDays = today.difference(_rajabNineteenDate).inDays;
+    final daysInMonth = 30;
+    final selectedDay = 19 + elapsedDays;
     return _CalendarGrid(title: '${islamic[3]} ${islamic[0]} হিজরি', selectedDay: selectedDay,
         daysInMonth: daysInMonth, firstWeekday: 0,
         initialDate: DateTime(now.year, now.month, 1), note: 'চাঁদ দেখার কারণে তারিখে ১ দিনের পার্থক্য হতে পারে');
