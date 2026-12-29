@@ -21,11 +21,12 @@ import 'package:sqflite_common/sqflite.dart' show databaseFactory;
 import 'firebase_options.dart';
 import 'screens/app_screens.dart';
 import 'quran/quran.dart';
+import 'services/prayer_times_service.dart';
 
 const emerald = Color(0xFF075B43);
 const deepGreen = Color(0xFF064735);
 const gold = Color(0xFFD4AF37);
-const background = Color(0xFFF8FAF7);
+const background = Color(0xFFF4EDDB);
 bool firebaseReady = false;
 
 DateTime? noticeDateValue(Object? value) {
@@ -264,31 +265,31 @@ class _DarbarAppState extends State<DarbarApp> {
           .copyWith(primary: emerald, secondary: gold),
       fontFamily: 'Noto Sans Bengali',
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFE8F5EE),
-        foregroundColor: deepGreen,
+        backgroundColor: Color(0xFF0D4A38),
+        foregroundColor: Colors.white,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
       ),
       cardTheme: CardThemeData(
-        color: Colors.white,
-        elevation: 2,
-        shadowColor: Colors.black26,
+        color: const Color(0xFFFFFCF5),
+        elevation: 7,
+        shadowColor: const Color(0x660D3B2E),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: gold, width: 1),
+          side: BorderSide(color: gold.withAlpha(150), width: 1),
         ),
       ),
     ),
     darkTheme: ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: Colors.black,
-      canvasColor: Colors.black,
+      scaffoldBackgroundColor: const Color(0xFF041B14),
+      canvasColor: const Color(0xFF041B14),
       colorScheme: const ColorScheme.dark(
         primary: gold,
         secondary: gold,
-        surface: Colors.black,
+        surface: Color(0xFF0D3B2E),
         onSurface: Colors.white,
         onPrimary: Colors.black,
       ),
@@ -298,32 +299,33 @@ class _DarbarAppState extends State<DarbarApp> {
       ),
       iconTheme: const IconThemeData(color: gold),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.black,
+        backgroundColor: Color(0xFF06281E),
         foregroundColor: Colors.white,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
         iconTheme: IconThemeData(color: gold),
       ),
       cardTheme: CardThemeData(
-        color: Colors.black,
-        elevation: 0,
+        color: const Color(0xCC103D30),
+        elevation: 6,
+        shadowColor: const Color(0x99000000),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(20)),
-          side: BorderSide(color: Color(0xFF8DE0C2)),
+          side: BorderSide(color: gold.withAlpha(150), width: 1),
         ),
       ),
       inputDecorationTheme: const InputDecorationTheme(
         filled: true,
-        fillColor: Color(0xFF111111),
+        fillColor: Color(0x66103D30),
         prefixIconColor: gold,
         suffixIconColor: gold,
         labelStyle: TextStyle(color: Colors.white70),
         hintStyle: TextStyle(color: Colors.white54),
       ),
       navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Colors.black,
-        indicatorColor: Color(0xFF4D3D00),
+        backgroundColor: Color(0xCC06281E),
+        indicatorColor: Color(0x664D3D00),
         iconTheme: WidgetStatePropertyAll(IconThemeData(color: gold)),
         labelTextStyle: WidgetStatePropertyAll(TextStyle(color: Colors.white)),
       ),
@@ -401,7 +403,7 @@ class _SplashScreenState extends State<SplashScreen>
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: dark ? Colors.black : const Color(0xFFE8F5EE),
+      backgroundColor: dark ? const Color(0xFF06281E) : const Color(0xFF0D4A38),
       body: Center(
         child: FadeTransition(
           opacity: _fade,
@@ -516,7 +518,9 @@ class _DashboardState extends State<Dashboard> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
     appBar: AppBar(
       toolbarHeight: 68,
       title: Text(
@@ -527,22 +531,29 @@ class _DashboardState extends State<Dashboard> {
           fontSize: 14,
           height: 1.1,
           fontWeight: FontWeight.w800,
-          color: Theme.of(context).brightness == Brightness.dark ? gold : null,
+          color: Colors.white,
         ),
       ),
       backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? Colors.black
-          : const Color(0xFFE8F5EE),
+          ? const Color(0xFF06281E)
+          : const Color(0xFF0D4A38),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       leading: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(8),
         child: CircleAvatar(
-          backgroundColor: emerald,
-          child: ClipOval(
-            child: Image.asset(
-              'assets/images/darbar_logo.png.png',
-              fit: BoxFit.cover,
+          backgroundColor: gold,
+          radius: 25,
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: CircleAvatar(
+              backgroundColor: emerald,
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/images/darbar_logo.png.png',
+                  fit: BoxFit.cover,
+                ),
+              ),
             ),
           ),
         ),
@@ -552,21 +563,36 @@ class _DashboardState extends State<Dashboard> {
           tooltip: 'Notifications',
           onPressed: () =>
               Navigator.pushNamed(context, AppRoutes.notifications),
-          icon: Icon(
-            Icons.notifications_none,
-            color: Theme.of(context).brightness == Brightness.dark
-                ? gold
-                : emerald,
+          icon: Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFFF5D77F), Color(0xFFD4AF37)]),
+              shape: BoxShape.circle,
+              boxShadow: const [BoxShadow(color: Color(0x44075B43), blurRadius: 8, offset: Offset(0, 4))],
+            ),
+            child: const Icon(Icons.notifications_rounded, color: deepGreen, size: 20),
           ),
         ),
       ],
     ),
-    body: SafeArea(
-      child: Stack(
+    body: Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [Color(0xFF050B09), Color(0xFF0B211A)]
+              : const [Color(0xFFFBF8F1), Color(0xFFF3EFE4)],
+        ),
+      ),
+      child: SafeArea(
+        child: Stack(
         children: [
           CustomScrollView(
             slivers: [
               SliverPadding(
+                // The optional Firestore banner is positioned over the body.
+                // Reserve space so the welcome card never renders underneath it.
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
@@ -604,20 +630,37 @@ class _DashboardState extends State<Dashboard> {
           ),
           Positioned(top: 8, left: 0, right: 0, child: _adminBanner()),
         ],
+        ),
       ),
     ),
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: tab,
-      onDestinationSelected: (v) async {
-        setState(() => tab = v);
-        if (v == 0) return;
-        final navigator = Navigator.of(context);
-        if (v == 1) await navigator.pushNamed(AppRoutes.pdfLibrary);
-        if (v == 2) await navigator.pushNamed(AppRoutes.notices);
-        if (v == 3) await navigator.pushNamed(AppRoutes.settings);
-        if (mounted) setState(() => tab = 0);
-      },
-      destinations: [
+    bottomNavigationBar: SafeArea(
+      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+      child: Container(
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF0D2B22) : const Color(0xFFFFFCF5),
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: const Color(0x99D4AF37)),
+          boxShadow: const [
+            BoxShadow(color: Color(0x330D3B2E), blurRadius: 18, offset: Offset(0, -7)),
+            BoxShadow(color: Color(0x33075B43), blurRadius: 3, offset: Offset(0, -2)),
+          ],
+        ),
+        child: NavigationBar(
+          height: 68,
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          indicatorColor: dark ? const Color(0xFF4D3D00) : const Color(0xFFE8D58A),
+          selectedIndex: tab,
+          onDestinationSelected: (v) async {
+            setState(() => tab = v);
+            if (v == 0) return;
+            final navigator = Navigator.of(context);
+            if (v == 1) await navigator.pushNamed(AppRoutes.pdfLibrary);
+            if (v == 2) await navigator.pushNamed(AppRoutes.notices);
+            if (v == 3) await navigator.pushNamed(AppRoutes.settings);
+            if (mounted) setState(() => tab = 0);
+          },
+          destinations: [
         NavigationDestination(
           icon: const Icon(Icons.home_outlined),
           selectedIcon: const Icon(Icons.home),
@@ -638,20 +681,25 @@ class _DashboardState extends State<Dashboard> {
           selectedIcon: const Icon(Icons.settings),
           label: s.settings,
         ),
-      ],
+          ],
+        ),
+      ),
     ),
-  );
+    );
+  }
   Widget _welcome() => Container(
     padding: const EdgeInsets.all(22),
     decoration: BoxDecoration(
-      color: emerald,
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF0A3D2E), Color(0xFF125B45), Color(0xFF072A20)],
+      ),
       borderRadius: BorderRadius.circular(24),
+      border: Border.all(color: gold.withAlpha(150)),
       boxShadow: const [
-        BoxShadow(
-          color: Color(0x26075B43),
-          blurRadius: 20,
-          offset: Offset(0, 8),
-        ),
+        BoxShadow(color: Color(0x52075B43), blurRadius: 22, offset: Offset(0, 10)),
+        BoxShadow(color: Color(0x33D4AF37), blurRadius: 5, offset: Offset(0, -2)),
       ],
     ),
     child: Column(
@@ -876,11 +924,14 @@ class Feature extends StatelessWidget {
     this.label, {
     required this.route,
     this.englishLabel,
+    this.iconAsset,
     super.key,
   });
   final IconData icon;
   final String label;
   final String? englishLabel;
+  /// Optional PNG override. If absent, the built-in vector icon remains visible.
+  final String? iconAsset;
   final String route;
 
   @override
@@ -911,13 +962,14 @@ class Feature extends StatelessWidget {
               })
         : label;
     return Card(
-      elevation: 1,
-      shadowColor: emerald.withAlpha(35),
+      elevation: 4,
+      color: dark ? const Color(0xFF102F26) : const Color(0xFFFFFCF5),
+      shadowColor: emerald.withAlpha(65),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(15),
         side: BorderSide(
-          color: dark ? const Color(0xFF8DE0C2) : const Color(0x99D4AF37),
-          width: 1.1,
+          color: dark ? const Color(0xFF8DE0C2) : const Color(0x73D4AF37),
+          width: 1,
         ),
       ),
       child: InkWell(
@@ -946,21 +998,46 @@ class Feature extends StatelessWidget {
             Navigator.pushNamed(context, route);
           }
         },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
-          child: Column(
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            colors: dark
+                ? [const Color(0xFF153C30), const Color(0xFF0B211A)]
+                : [const Color(0xFFFFFCF5), const Color(0xFFF4EDDB)],
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
+            child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                  color: dark
-                      ? const Color(0x268DE0C2)
-                      : const Color(0x12075B43),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: dark
+                        ? [const Color(0x408DE0C2), const Color(0x18075B43)]
+                        : [const Color(0xFFFFFCF5), const Color(0xFFF4EDDB)],
+                  ),
                   borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0x8CD4AF37)),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x33075B43), blurRadius: 5, offset: Offset(0, 3)),
+                    BoxShadow(color: Color(0x66FFFFFF), blurRadius: 2, offset: Offset(0, -1)),
+                  ],
                 ),
-                child: Icon(icon, color: iconColor, size: 20),
+                child: iconAsset == null
+                    ? Icon(icon, color: dark ? iconColor : emerald, size: 21)
+                    : Image.asset(
+                        iconAsset!,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Icon(icon, color: dark ? iconColor : emerald, size: 21),
+                      ),
               ),
               const SizedBox(height: 4),
               Flexible(
@@ -978,6 +1055,7 @@ class Feature extends StatelessWidget {
                 ),
               ),
             ],
+            ),
           ),
         ),
       ),
@@ -1283,19 +1361,16 @@ class _RamadanChartCardState extends State<RamadanChartCard> {
 }
 
 class _PrayerCardState extends State<PrayerCard> {
-  static const _fallback = <String, String>{
-    'Fajr': '04:43 AM',
-    'Dhuhr': '11:27 AM',
-    'Asr': '03:16 PM',
-    'Maghrib': '04:52 PM',
-    'Isha': '06:11 PM',
-  };
+  static const _fallback = <String, String>{};
   Map<String, String> times = _fallback;
   Timer? _countdownTimer;
   DateTime _now = DateTime.now();
+  bool _loading = true;
+  String? _loadError;
+  String _locationName = PrayerTimesService.fallbackLocationName;
   // Kulpi fallback coordinates (used only when GPS is unavailable).
-  double _latitude = 22.08;
-  double _longitude = 88.24;
+  double _latitude = PrayerTimesService.fallbackLatitude;
+  double _longitude = PrayerTimesService.fallbackLongitude;
   static const _prayerKeys = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
   static const _prayerLabelsBn = ['ফজর', 'যোহর', 'আসর', 'মাগরিব', 'এশা'];
   static const _prayerLabelsEn = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
@@ -1338,13 +1413,21 @@ class _PrayerCardState extends State<PrayerCard> {
     return [
       for (final key in _prayerKeys)
         midnight.add(
-          Duration(minutes: _minutes(times[key] ?? _fallback[key]!)),
+          Duration(minutes: _minutes(times[key]!)),
         ),
     ];
   }
 
   ({String name, String time, Duration remaining, double progress})
   _nextPrayer() {
+    if (_prayerKeys.any((key) => !times.containsKey(key))) {
+      return (
+        name: _prayerLabels.first,
+        time: '--:--',
+        remaining: Duration.zero,
+        progress: 0.0,
+      );
+    }
     final dates = _prayerDates();
     var previous = DateTime(_now.year, _now.month, _now.day);
     for (var i = 0; i < dates.length; i++) {
@@ -1384,63 +1467,41 @@ class _PrayerCardState extends State<PrayerCard> {
   }
 
   Future<void> _load() async {
+    if (mounted) setState(() { _loading = true; _loadError = null; });
     try {
-      if (await Geolocator.isLocationServiceEnabled()) {
-        var permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
-          final position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
-          );
-          _latitude = position.latitude;
-          _longitude = position.longitude;
-        }
-      }
+      final selected = await PrayerTimesService.instance.loadLocation();
+      _latitude = selected.latitude;
+      _longitude = selected.longitude;
+      _locationName = selected.name;
     } catch (_) {}
-    final date = DateTime.now();
-    final value =
-        '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
     try {
-      final response = await http
-          .get(
-            Uri.parse(
-              'https://api.aladhan.com/v1/timings/$value?latitude=$_latitude&longitude=$_longitude&method=1&school=1',
-            ),
-          )
-          .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return;
-      final data =
-          (jsonDecode(response.body) as Map<String, dynamic>)['data']['timings']
-              as Map;
-      final parsed = <String, String>{};
-      for (final key in _fallback.keys) {
-        final match = RegExp(r'^(\d{1,2}):(\d{2})')
-            .firstMatch(data[key]?.toString() ?? '');
-        if (match == null) continue;
-        final hour = int.parse(match.group(1)!);
-        parsed[key] =
-            '${(hour % 12 == 0 ? 12 : hour % 12).toString().padLeft(2, '0')}:${match.group(2)} ${hour >= 12 ? 'PM' : 'AM'}';
-      }
-      if (mounted) {
-        setState(() {
-          times = {..._fallback, ...parsed};
-          homePrayerTimes = {
-            '05:00 AM': times['Fajr']!,
-            '01:15 PM': times['Dhuhr']!,
-            '04:30 PM': times['Asr']!,
-            '06:05 PM': times['Maghrib']!,
-            '07:30 PM': times['Isha']!,
-          };
-        });
-      }
-    } catch (_) {}
+      final serviceTimes = await PrayerTimesService.instance.getTimes(latitude: _latitude, longitude: _longitude);
+      if (mounted) setState(() { times = serviceTimes; homePrayerTimes = serviceTimes; _loading = false; });
+      return;
+    } catch (error) {
+      debugPrint('PrayerCard timings failed at $_latitude, $_longitude: $error');
+      if (mounted) setState(() { times = const {}; _loading = false; _loadError = 'Prayer times could not be loaded'; });
+      return;
+    }
   }
 
   @override
   Widget build(BuildContext c) {
     final dark = Theme.of(c).brightness == Brightness.dark;
+    final ready = !_loading && _prayerKeys.every(times.containsKey);
+    if (!ready) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_loading ? (_english ? 'Loading prayer times…' : 'নামাজের সময় লোড হচ্ছে…') : (_loadError ?? 'Prayer times unavailable')),
+            const SizedBox(height: 6),
+            Text(_locationName, style: TextStyle(color: dark ? Colors.white70 : deepGreen, fontSize: 12)),
+            if (!_loading) TextButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: Text(_english ? 'Retry' : 'আবার চেষ্টা করুন')),
+          ]),
+        ),
+      );
+    }
     final next = _nextPrayer();
     return Card(
       child: Padding(
@@ -1513,7 +1574,7 @@ class _PrayerCardState extends State<PrayerCard> {
                 for (var i = 0; i < _prayerKeys.length; i++)
                   Prayer(
                     _prayerLabels[i],
-                    times[_prayerKeys[i]] ?? _fallback[_prayerKeys[i]]!,
+                    times[_prayerKeys[i]] ?? '--:--',
                   ),
               ],
             ),

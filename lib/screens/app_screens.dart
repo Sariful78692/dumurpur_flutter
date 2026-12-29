@@ -20,6 +20,7 @@ import '../main.dart';
 import '../quran/quran.dart';
 import '../weather/weather_screen.dart';
 import '../links/dynamic_links_page.dart';
+import '../services/prayer_times_service.dart';
 
 String cleanDisplayName(Object? value) {
   if (value == null) return '';
@@ -471,24 +472,26 @@ class PrayerTimesScreen extends StatefulWidget {
 
 class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     with WidgetsBindingObserver {
-  // Kulpi, West Bengal. school=1 selects the Hanafi Asr calculation.
+  // Explicit selected location. GPS replaces this only after permission is granted.
   static const prayers = [
     ('ফজর', 'Fajr'), ('যোহর', 'Dhuhr'), ('আসর', 'Asr'),
     ('মাগরিব', 'Maghrib'), ('এশা', 'Isha'),
   ];
   static const _englishPrayerNames = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
-  static const fallback = <String, String>{
-    'Fajr': '04:43 AM', 'Sunrise': '06:02 AM', 'Dhuhr': '11:27 AM',
-    'Asr': '03:16 PM', 'Maghrib': '04:52 PM', 'Isha': '06:11 PM',
-  };
+  static const fallback = <String, String>{};
   Map<String, String> timings = fallback;
   bool loading = true;
   String? error;
   Timer? _refreshTimer;
   Timer? _clockTimer;
   // Kulpi fallback coordinates (used only when GPS is unavailable).
-  double _latitude = 22.08;
-  double _longitude = 88.24;
+  double _latitude = PrayerTimesService.fallbackLatitude;
+  double _longitude = PrayerTimesService.fallbackLongitude;
+  String _locationName = PrayerTimesService.fallbackLocationName;
+  int _school = 1;
+  final _locationSearch = TextEditingController();
+  List<PrayerLocation> _locationResults = const [];
+  bool _searchingLocation = false;
 
   @override
   void initState() {
@@ -506,6 +509,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
     _clockTimer?.cancel();
+    _locationSearch.dispose();
     super.dispose();
   }
 
@@ -517,26 +521,31 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   Future<void> _loadTimings() async {
     if (mounted) setState(() => loading = true);
     try {
-      if (await Geolocator.isLocationServiceEnabled()) {
-        var permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
-          final position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
-          );
-          _latitude = position.latitude;
-          _longitude = position.longitude;
-        }
-      }
+      final saved = await PrayerTimesService.instance.loadLocation();
+      _latitude = saved.latitude;
+      _longitude = saved.longitude;
+      _locationName = saved.name == PrayerTimesService.fallbackLocationName ? '' : saved.name;
     } catch (_) {
       // Keep Kulpi as the safe fallback when location is unavailable.
+    }
+    debugPrint('Prayer timings coordinates: $_latitude, $_longitude ($_locationName), school=$_school');
+    try {
+      final serviceTimes = await PrayerTimesService.instance.getTimes(latitude: _latitude, longitude: _longitude, school: _school);
+      if (mounted) setState(() { timings = serviceTimes; error = null; loading = false; });
+      return;
+    } catch (_) {
+      if (mounted) setState(() { timings = <String, String>{}; error = 'Prayer times could not be loaded'; loading = false; });
+      return;
     }
     final date = DateTime.now();
     final dateText = '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
     try {
-      final uri = Uri.parse('https://api.aladhan.com/v1/timings/$dateText?latitude=$_latitude&longitude=$_longitude&method=1&school=1');
+      final uri = Uri.https('api.aladhan.com', '/v1/timings/$dateText', {
+        'latitude': '$_latitude',
+        'longitude': '$_longitude',
+        'method': '1',
+        'school': '$_school',
+      });
       final response = await http.get(uri).timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) throw Exception('Prayer API returned ${response.statusCode}');
       final json = jsonDecode(response.body) as Map<String, dynamic>;
@@ -557,17 +566,95 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         parsed['Sunrise'] = _formatApiTime((daily['sunrise'] as List).first.toString());
         parsed['Sunset'] = _formatApiTime((daily['sunset'] as List).first.toString());
       }
-      // Keep sunset and Maghrib aligned in the UI.
-      if (parsed['Maghrib'] != null) parsed['Sunset'] = parsed['Maghrib']!;
-      for (final key in ['Asr', 'Maghrib', 'Isha']) {
-        if (parsed[key] != null) parsed[key] = _plusOneMinute(parsed[key]!);
-      }
-      if (parsed['Maghrib'] != null) parsed['Sunset'] = parsed['Maghrib']!;
-      if (mounted) setState(() { timings = {...fallback, ...parsed}; loading = false; });
+      if (mounted) setState(() {
+        timings = {...fallback, ...parsed};
+        error = null;
+        loading = false;
+      });
     } catch (_) {
       if (mounted) setState(() { error = 'অনলাইন সময় পাওয়া যায়নি'; loading = false; });
     }
   }
+
+  Future<void> _useCurrentLocation() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) throw Exception('Location is disabled');
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
+      if (permission != LocationPermission.always && permission != LocationPermission.whileInUse) {
+        throw Exception('Location permission denied');
+      }
+      final position = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium));
+      await _chooseLocation(PrayerLocation('GPS: ${position.latitude.toStringAsFixed(4)}, ${position.longitude.toStringAsFixed(4)}', position.latitude, position.longitude));
+    } catch (e) {
+      if (mounted) setState(() => error = 'Current location পাওয়া যায়নি');
+    }
+  }
+
+  Future<void> _chooseLocation(PrayerLocation location) async {
+    await PrayerTimesService.instance.saveLocation(location);
+    if (!mounted) return;
+    setState(() {
+      _locationName = location.name == PrayerTimesService.fallbackLocationName ? '' : location.name;
+      _latitude = location.latitude;
+      _longitude = location.longitude;
+      _locationResults = const [];
+      _locationSearch.clear();
+    });
+    await _loadTimings();
+  }
+
+  Future<void> _searchPlace() async {
+    if (mounted) setState(() => _searchingLocation = true);
+    try {
+      final results = await PrayerTimesService.instance.searchLocations(_locationSearch.text);
+      if (mounted) setState(() => _locationResults = results);
+    } catch (_) {
+      if (mounted) setState(() => error = 'স্থান খোঁজা যায়নি');
+    } finally {
+      if (mounted) setState(() => _searchingLocation = false);
+    }
+  }
+
+  Widget _locationPicker(bool dark) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (_locationName.isNotEmpty)
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF123D31) : const Color(0xFFFFFCF5),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: gold.withAlpha(150)),
+          boxShadow: [BoxShadow(color: dark ? Colors.black54 : const Color(0x240D3B2E), blurRadius: 10, offset: const Offset(0, 4))],
+        ),
+        child: Row(children: [
+          const Icon(Icons.location_on_rounded, color: gold, size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(_locationName, style: TextStyle(color: dark ? Colors.white : deepGreen, fontWeight: FontWeight.w700))),
+        ]),
+      ),
+    const SizedBox(height: 6),
+    Row(children: [
+      Expanded(child: OutlinedButton.icon(onPressed: _useCurrentLocation, icon: const Icon(Icons.my_location_rounded, color: gold), label: const Text('Use my current location'))),
+      const SizedBox(width: 8),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(color: dark ? const Color(0xFF123D31) : const Color(0xFFFFFCF5), borderRadius: BorderRadius.circular(14), border: Border.all(color: gold.withAlpha(150)), boxShadow: [BoxShadow(color: dark ? Colors.black45 : const Color(0x220D3B2E), blurRadius: 8, offset: const Offset(0, 3))]),
+        child: const Icon(Icons.gps_fixed_rounded, color: gold, size: 22),
+      ),
+    ]),
+    Row(children: [Expanded(child: TextField(controller: _locationSearch, decoration: const InputDecoration(hintText: 'Search place name'))), IconButton(onPressed: _searchingLocation ? null : _searchPlace, icon: const Icon(Icons.search, color: gold))]),
+    if (_locationResults.isNotEmpty)
+      Column(
+        children: [
+          for (var i = 0; i < _locationResults.length; i++)
+            ListTile(
+              dense: true,
+              title: Text(_locationResults[i].name),
+              onTap: () => _chooseLocation(_locationResults[i]),
+            ),
+        ],
+      ),
+  ]);
 
   String _formatApiTime(String? value) {
     final match = RegExp(r'(\d{1,2}):(\d{2})').firstMatch(value ?? '');
@@ -581,8 +668,17 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final m = RegExp(r'^(\d{2}):(\d{2})\s(AM|PM)$').firstMatch(value);
     if (m == null) return value;
     var hour = int.parse(m.group(1)!); var minute = int.parse(m.group(2)!) + 1;
-    if (minute == 60) { minute = 0; hour = hour == 12 ? 1 : hour + 1; }
-    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} ${m.group(3)}';
+    var period = m.group(3)!;
+    if (minute == 60) {
+      minute = 0;
+      if (hour == 11) {
+        hour = 12;
+        period = period == 'AM' ? 'PM' : 'AM';
+      } else {
+        hour = hour == 12 ? 1 : hour + 1;
+      }
+    }
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} $period';
   }
 
   @override
@@ -593,13 +689,17 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     body: ListView(padding: const EdgeInsets.all(20), children: [
       Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9), decoration: BoxDecoration(color: emerald, borderRadius: BorderRadius.circular(16)),
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Date  ${_date()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), Text('Time  ${_time()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), VoiceButton(text: 'আজকের নামাজের সময়। ফজর ${prayers[0].$2}, যোহর ${prayers[1].$2}, আসর ${prayers[2].$2}, মাগরিব ${prayers[3].$2}, এশা ${prayers[4].$2}')])),
-      const SizedBox(height: 22), Text(appLanguage == Language.english ? 'Sunrise & Sunset' : 'সূর্যোদয়র ও সূর্যাস্ত’র সময়', style: Theme.of(context).textTheme.titleLarge),
+      if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700))),
+      const SizedBox(height: 22), Text(appLanguage == Language.english ? 'Sunrise & Sunset' : 'সূর্যোদয় ও সূর্যাস্তের সময়', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
       const SizedBox(height: 8), Row(children: [
         Expanded(child: _SunCard(title: appLanguage == Language.english ? 'Sunrise' : 'সূর্যোদয়', time: timings['Sunrise'] ?? '--:--', icon: Icons.wb_sunny_outlined)),
         const SizedBox(width: 8),
         Expanded(child: _SunCard(title: appLanguage == Language.english ? 'Sunset' : 'সূর্যাস্ত', time: timings['Sunset'] ?? '--:--', icon: Icons.nights_stay_outlined)),
       ]),
+      _locationPicker(dark),
+      const SizedBox(height: 8),
+      _madhhabSelector(),
       const SizedBox(height: 12), _nextPrayerCard(),
       const SizedBox(height: 22), Text(appLanguage == Language.english ? "Today's Prayer Times" : 'আজকের নামাজের সময়', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
@@ -660,10 +760,55 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final gap = nextAt == null ? '' : ' • ${nextAt!.difference(now).inHours.toString().padLeft(2, '0')} ঘণ্টা ${nextAt!.difference(now).inMinutes.remainder(60).toString().padLeft(2, '0')} মিনিট বাকি';
     return Card(margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)), child: Padding(padding: const EdgeInsets.fromLTRB(20, 14, 16, 14), child: Row(children: [Container(width: 46, height: 46, decoration: const BoxDecoration(color: Color(0xFFFFF8E5), shape: BoxShape.circle), child: const Icon(Icons.schedule, color: gold, size: 28)), const SizedBox(width: 16), Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(appLanguage == Language.english ? 'Next prayer: $key' : 'পরবর্তী নামাজ: $name', style: const TextStyle(color: emerald, fontWeight: FontWeight.w800, fontSize: 15)), const SizedBox(height: 5), Text('${timings[key] ?? '--:--'}$gap', style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.w600, fontSize: 12))])]));
   } */
+  Widget _madhhabSelector() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: dark ? const Color(0xFF103D30) : const Color(0xFFFFFCF5), borderRadius: BorderRadius.circular(14), border: Border.all(color: gold.withAlpha(150))),
+      child: Row(children: [Expanded(child: _madhhabButton('Hanafi', 'হানাফি', 1, dark)), Expanded(child: _madhhabButton('Shafi', 'শাফেয়ী', 0, dark))]),
+    );
+  }
+
+  Widget _madhhabButton(String en, String bn, int value, bool dark) {
+    final selected = _school == value;
+    return GestureDetector(
+      onTap: selected ? null : () {
+        setState(() {
+          _school = value;
+          timings = <String, String>{};
+          loading = true;
+          error = null;
+        });
+        _loadTimings();
+      },
+      child: AnimatedContainer(duration: const Duration(milliseconds: 220), padding: const EdgeInsets.symmetric(vertical: 11), decoration: BoxDecoration(color: selected ? gold.withAlpha(dark ? 55 : 45) : Colors.transparent, borderRadius: BorderRadius.circular(10), border: selected ? Border.all(color: gold) : null), child: Text(appLanguage == Language.english ? en : bn, textAlign: TextAlign.center, style: TextStyle(color: selected ? (dark ? Colors.white : deepGreen) : (dark ? Colors.white60 : Colors.black54), fontWeight: selected ? FontWeight.w800 : FontWeight.w600))),
+    );
+  }
+
   Widget _nextPrayerCard() {
     final now = DateTime.now();
-    final target = DateTime(now.year, now.month, now.day + 1, 4, 55);
+    DateTime? target;
+    String nextKey = 'Fajr';
+    for (final prayer in prayers) {
+      final match = RegExp(r'^(\d{1,2}):(\d{2})\s(AM|PM)$').firstMatch(timings[prayer.$2] ?? '');
+      if (match == null) continue;
+      var hour = int.parse(match.group(1)!);
+      final minute = int.parse(match.group(2)!);
+      final pm = match.group(3) == 'PM';
+      if (pm && hour != 12) hour += 12;
+      if (!pm && hour == 12) hour = 0;
+      var candidate = DateTime(now.year, now.month, now.day, hour, minute);
+      if (!candidate.isAfter(now)) candidate = candidate.add(const Duration(days: 1));
+      if (target == null || candidate.isBefore(target!)) {
+        target = candidate;
+        nextKey = prayer.$2;
+      }
+    }
+    target ??= DateTime(now.year, now.month, now.day + 1, 5);
     final remaining = target.difference(now);
+    final nextIndex = prayers.indexWhere((prayer) => prayer.$2 == nextKey);
+    final nextName = appLanguage == Language.english ? _englishPrayerNames[nextIndex] : prayers[nextIndex].$1;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -672,8 +817,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
             const Icon(Icons.schedule, color: gold),
             const SizedBox(width: 12),
             Text(
-              'পরবর্তী নামাজ: ফজর  04:55 AM\n${remaining.inHours} ঘণ্টা ${remaining.inMinutes.remainder(60)} মিনিট বাকি',
-              style: const TextStyle(color: emerald, fontWeight: FontWeight.w800),
+              '${appLanguage == Language.english ? 'Next prayer' : 'পরবর্তী নামাজ'}: $nextName  ${timings[nextKey] ?? '--:--'}\n${remaining.inHours} ${appLanguage == Language.english ? 'hours' : 'ঘণ্টা'} ${remaining.inMinutes.remainder(60)} ${appLanguage == Language.english ? 'minutes remaining' : 'মিনিট বাকি'}',
+              style: TextStyle(color: dark ? Colors.white : emerald, fontWeight: FontWeight.w800),
             ),
           ],
         ),
