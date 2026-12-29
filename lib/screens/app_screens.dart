@@ -1,4 +1,4 @@
-// ignore_for_file: deprecated_member_use
+// ignore_for_file: deprecated_member_use, dead_code, unnecessary_non_null_assertion
 
 import 'package:flutter/material.dart';
 import 'dart:async';
@@ -566,11 +566,13 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         parsed['Sunrise'] = _formatApiTime((daily['sunrise'] as List).first.toString());
         parsed['Sunset'] = _formatApiTime((daily['sunset'] as List).first.toString());
       }
-      if (mounted) setState(() {
-        timings = {...fallback, ...parsed};
-        error = null;
-        loading = false;
-      });
+      if (mounted) {
+        setState(() {
+          timings = {...fallback, ...parsed};
+          error = null;
+          loading = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() { error = 'অনলাইন সময় পাওয়া যায়নি'; loading = false; });
     }
@@ -662,23 +664,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final hour24 = int.parse(match.group(1)!);
     final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
     return '${hour12.toString().padLeft(2, '0')}:${match.group(2)} ${hour24 >= 12 ? 'PM' : 'AM'}';
-  }
-
-  String _plusOneMinute(String value) {
-    final m = RegExp(r'^(\d{2}):(\d{2})\s(AM|PM)$').firstMatch(value);
-    if (m == null) return value;
-    var hour = int.parse(m.group(1)!); var minute = int.parse(m.group(2)!) + 1;
-    var period = m.group(3)!;
-    if (minute == 60) {
-      minute = 0;
-      if (hour == 11) {
-        hour = 12;
-        period = period == 'AM' ? 'PM' : 'AM';
-      } else {
-        hour = hour == 12 ? 1 : hour + 1;
-      }
-    }
-    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} $period';
   }
 
   @override
@@ -1906,6 +1891,7 @@ class _GazalScreenState extends State<GazalScreen> {
   List<Map<String, dynamic>> gazals = [];
   int index = 0;
   bool loading = true;
+  double fontSize = 19;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -1915,13 +1901,18 @@ class _GazalScreenState extends State<GazalScreen> {
       final snap = await FirebaseFirestore.instance.collection('gazals').get();
       final list = snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}).toList();
       list.sort((a, b) => (int.tryParse(a['order'].toString()) ?? 999).compareTo(int.tryParse(b['order'].toString()) ?? 999));
-      if (mounted) setState(() => gazals = list);
+      if (mounted) {
+        setState(() {
+          gazals = list;
+          if (index >= gazals.length) index = gazals.isEmpty ? 0 : gazals.length - 1;
+        });
+      }
     } finally { if (mounted) setState(() => loading = false); }
   }
 
   @override
   Widget build(BuildContext context) {
-    final item = gazals.isEmpty ? <String, dynamic>{} : gazals[index];
+    final item = index >= 0 && index < gazals.length ? gazals[index] : <String, dynamic>{};
     final title = cleanDisplayName(item['title'] ?? item['name'] ?? 'গজল');
     final lyrics = (item['lyrics'] ?? item['description'] ?? item['content'] ?? '').toString();
     return Scaffold(
@@ -1935,9 +1926,14 @@ class _GazalScreenState extends State<GazalScreen> {
                   VoiceButton(text: '$title. $lyrics'),
                 ]),
                 const Divider(height: 28),
-                SizedBox(height: MediaQuery.sizeOf(context).height * 0.52, child: SingleChildScrollView(child: Text(lyrics, style: TextStyle(fontSize: 17, height: 1.7, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : null)))),
+                SizedBox(height: MediaQuery.sizeOf(context).height * 0.58, child: SingleChildScrollView(child: Text(lyrics, style: TextStyle(fontSize: fontSize, height: 1.75, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFFF1F7F4) : null)))),
               ]))),
-              const SizedBox(height: 70),
+              const SizedBox(height: 12),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                IconButton(tooltip: 'ছোট ফন্ট', onPressed: () => setState(() => fontSize = (fontSize - 1).clamp(15, 28).toDouble()), icon: const Icon(Icons.text_decrease, color: gold)),
+                Text('${fontSize.round()}', style: const TextStyle(fontWeight: FontWeight.w700, color: deepGreen)),
+                IconButton(tooltip: 'বড় ফন্ট', onPressed: () => setState(() => fontSize = (fontSize + 1).clamp(15, 28).toDouble()), icon: const Icon(Icons.text_increase, color: gold)),
+              ]),
               Row(children: [
                 Expanded(child: OutlinedButton.icon(onPressed: index > 0 ? () => setState(() => index--) : null, icon: const Icon(Icons.arrow_back), label: const Text('আগের গজল'))),
                 const SizedBox(width: 12),
