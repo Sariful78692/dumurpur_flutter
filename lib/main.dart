@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/material.dart';
@@ -706,12 +707,7 @@ class _DashboardState extends State<Dashboard> {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: Image.asset(
-            'assets/images/KhankahSarif.jpg',
-            width: double.infinity,
-            height: 150,
-            fit: BoxFit.cover,
-          ),
+          child: const WelcomeImageCarousel(),
         ),
         const SizedBox(height: 16),
         const Text(
@@ -879,6 +875,118 @@ class _DashboardState extends State<Dashboard> {
       final index = western.indexOf(character);
       return index == -1 ? character : bengali[index];
     }).join();
+  }
+}
+
+class WelcomeImageCarousel extends StatefulWidget {
+  const WelcomeImageCarousel({super.key});
+  @override
+  State<WelcomeImageCarousel> createState() => _WelcomeImageCarouselState();
+}
+
+class _WelcomeImageCarouselState extends State<WelcomeImageCarousel> {
+  final _controller = PageController();
+  Timer? _timer;
+  int _page = 0;
+  int _imageCount = 1;
+
+  @override
+  void dispose() { _timer?.cancel(); _controller.dispose(); super.dispose(); }
+
+  List<String> _images(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    final result = <MapEntry<int, String>>[];
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      final value = data['image'] ?? data['imageUrl'] ?? data['photoUrl'] ?? data['photo'] ?? data['url'];
+      final order = int.tryParse('${data['order'] ?? 0}') ?? 0;
+      final values = value is List ? value : [value];
+      for (final item in values) {
+        final url = _normalizeWelcomeUrl(item?.toString().trim() ?? '');
+        if (url.isNotEmpty) result.add(MapEntry(order + result.length, url));
+      }
+      final grouped = data['images'];
+      if (grouped is List) {
+        for (final item in grouped) {
+          final url = _normalizeWelcomeUrl(item is Map ? (item['url'] ?? item['image'] ?? item['imageUrl'])?.toString().trim() ?? '' : item?.toString().trim() ?? '');
+          if (url.isNotEmpty) result.add(MapEntry(order + result.length, url));
+        }
+      }
+    }
+    result.sort((a, b) => a.key.compareTo(b.key));
+    return result.map((entry) => entry.value).toList();
+  }
+
+  String _normalizeWelcomeUrl(String url) {
+    final match = RegExp(r'drive\.google\.com/file/d/([^/]+)').firstMatch(url);
+    if (match != null) {
+      return 'https://drive.google.com/uc?export=view&id=${match.group(1)}';
+    }
+    return url;
+  }
+
+  void _startTimer(int count) {
+    if (count < 2 || _timer != null) return;
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      setState(() => _page = (_page + 1) % _imageCount);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    stream: firebaseReady ? FirebaseFirestore.instance.collection('welcome_images').snapshots() : null,
+    builder: (context, snapshot) {
+      final images = snapshot.hasData ? _images(snapshot.data!) : <String>[];
+      final items = images.isEmpty ? const ['assets/images/KhankahSarif.jpg'] : images;
+      _imageCount = items.length;
+      _startTimer(items.length);
+      return SizedBox(
+        width: double.infinity,
+        height: 150,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 900),
+          switchInCurve: Curves.easeIn,
+          switchOutCurve: Curves.easeOut,
+          child: KeyedSubtree(
+            key: ValueKey(items[_page % items.length]),
+            child: _buildWelcomeImage(items[_page % items.length]),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _welcomeNetworkImage(String image) {
+    if (!image.startsWith('gs://')) {
+      return Image.network(
+        image,
+        fit: BoxFit.cover,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+            wasSynchronouslyLoaded || frame != null
+                ? child
+                : Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
+        errorBuilder: (_, __, ___) => Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
+      );
+    }
+    return FutureBuilder<String>(
+      future: FirebaseStorage.instance.refFromURL(image).getDownloadURL(),
+      builder: (_, snapshot) => snapshot.hasData
+          ? Image.network(snapshot.data!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover))
+          : Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
+    );
+  }
+
+  Widget _buildWelcomeImage(String image) {
+    if (!image.startsWith('http') && !image.startsWith('gs://')) {
+      return Image.asset(image, fit: BoxFit.cover, width: double.infinity, height: double.infinity);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
+        _welcomeNetworkImage(image),
+      ],
+    );
   }
 }
 

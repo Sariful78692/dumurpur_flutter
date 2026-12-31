@@ -637,12 +637,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     const SizedBox(height: 6),
     Row(children: [
       Expanded(child: OutlinedButton.icon(onPressed: _useCurrentLocation, icon: const Icon(Icons.my_location_rounded, color: gold), label: const Text('Use my current location'))),
-      const SizedBox(width: 8),
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        decoration: BoxDecoration(color: dark ? const Color(0xFF123D31) : const Color(0xFFFFFCF5), borderRadius: BorderRadius.circular(14), border: Border.all(color: gold.withAlpha(150)), boxShadow: [BoxShadow(color: dark ? Colors.black45 : const Color(0x220D3B2E), blurRadius: 8, offset: const Offset(0, 3))]),
-        child: const Icon(Icons.gps_fixed_rounded, color: gold, size: 22),
-      ),
     ]),
     Row(children: [Expanded(child: TextField(controller: _locationSearch, decoration: const InputDecoration(hintText: 'Search place name'))), IconButton(onPressed: _searchingLocation ? null : _searchPlace, icon: const Icon(Icons.search, color: gold))]),
     if (_locationResults.isNotEmpty)
@@ -671,7 +665,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
     appBar: AppBar(title: Text(appLanguage == Language.english ? 'Prayer Times' : 'নামাজের সময়'), leading: const BackButton()),
-    body: ListView(padding: const EdgeInsets.all(20), children: [
+    body: RefreshIndicator(
+      color: gold,
+      onRefresh: _loadTimings,
+      child: ListView(padding: const EdgeInsets.all(20), children: [
       Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9), decoration: BoxDecoration(color: emerald, borderRadius: BorderRadius.circular(16)),
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Date  ${_date()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), Text('Time  ${_time()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)), VoiceButton(text: 'আজকের নামাজের সময়। ফজর ${prayers[0].$2}, যোহর ${prayers[1].$2}, আসর ${prayers[2].$2}, মাগরিব ${prayers[3].$2}, এশা ${prayers[4].$2}')])),
       if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700))),
@@ -729,7 +726,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
             ),
           ),
         ),
-    ]),
+      ]),
+    ),
     );
   }
   /* Widget _nextPrayerCard() {
