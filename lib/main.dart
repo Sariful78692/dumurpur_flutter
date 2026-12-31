@@ -886,6 +886,9 @@ class WelcomeImageCarousel extends StatefulWidget {
 
 class _WelcomeImageCarouselState extends State<WelcomeImageCarousel> {
   final _controller = PageController();
+  late final Stream<QuerySnapshot<Map<String, dynamic>>>? _stream = firebaseReady
+      ? FirebaseFirestore.instance.collection('welcome_images').snapshots()
+      : null;
   Timer? _timer;
   int _page = 0;
   int _imageCount = 1;
@@ -895,46 +898,78 @@ class _WelcomeImageCarouselState extends State<WelcomeImageCarousel> {
 
   List<String> _images(QuerySnapshot<Map<String, dynamic>> snapshot) {
     final result = <MapEntry<int, String>>[];
+    var sequence = 0;
+    const fieldNames = {
+      'image', 'imageUrl', 'photo', 'photoUrl', 'url', 'images',
+    };
     for (final doc in snapshot.docs) {
       final data = doc.data();
-      final value = data['image'] ?? data['imageUrl'] ?? data['photoUrl'] ?? data['photo'] ?? data['url'];
       final order = int.tryParse('${data['order'] ?? 0}') ?? 0;
-      final values = value is List ? value : [value];
-      for (final item in values) {
-        final url = _normalizeWelcomeUrl(item?.toString().trim() ?? '');
-        if (url.isNotEmpty) result.add(MapEntry(order + result.length, url));
-      }
-      final grouped = data['images'];
-      if (grouped is List) {
-        for (final item in grouped) {
-          final url = _normalizeWelcomeUrl(item is Map ? (item['url'] ?? item['image'] ?? item['imageUrl'])?.toString().trim() ?? '' : item?.toString().trim() ?? '');
-          if (url.isNotEmpty) result.add(MapEntry(order + result.length, url));
+      final fields = data.keys.where((key) => fieldNames.contains(key) ||
+          RegExp(r'^(image|imageUrl|photo|photoUrl|url)(?:_?\d+)$', caseSensitive: false).hasMatch(key));
+      for (final field in fields) {
+        for (final value in _welcomeValues(data[field])) {
+          final url = _normalizeWelcomeUrl(value);
+          if (url.isNotEmpty) result.add(MapEntry(order * 100000 + sequence++, url));
         }
       }
     }
     result.sort((a, b) => a.key.compareTo(b.key));
-    return result.map((entry) => entry.value).toList();
+    final urls = <String>[];
+    final seen = <String>{};
+    for (final entry in result) {
+      if (seen.add(entry.value)) urls.add(entry.value);
+    }
+    return urls;
+  }
+
+  Iterable<String> _welcomeValues(dynamic value) sync* {
+    if (value is List) {
+      for (final item in value) {
+        yield* _welcomeValues(item);
+      }
+    } else if (value is Map) {
+      for (final key in ['url', 'image', 'imageUrl', 'photo', 'photoUrl']) {
+        if (value.containsKey(key)) {
+          yield* _welcomeValues(value[key]);
+        }
+      }
+    } else if (value != null) {
+      final text = value.toString().trim();
+      if (text.isNotEmpty) {
+        yield* text.split(RegExp(r'\s*[;|\n\r]+\s*|\s*,\s*(?=(?:https?://|gs://|assets/))'))
+            .map((item) => item.trim());
+      }
+    }
   }
 
   String _normalizeWelcomeUrl(String url) {
-    final match = RegExp(r'drive\.google\.com/file/d/([^/]+)').firstMatch(url);
+    final match = RegExp(r'drive\.google\.com/file/d/([^/?]+)').firstMatch(url) ??
+        RegExp(r'[?&]id=([^&]+)').firstMatch(url);
     if (match != null) {
-      return 'https://drive.google.com/uc?export=view&id=${match.group(1)}';
+      return 'https://drive.google.com/thumbnail?id=${match.group(1)}&sz=w1600';
     }
     return url;
   }
 
   void _startTimer(int count) {
-    if (count < 2 || _timer != null) return;
+    if (count < 2) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer != null) return;
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() => _page = (_page + 1) % _imageCount);
     });
   }
 
   @override
   Widget build(BuildContext context) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: firebaseReady ? FirebaseFirestore.instance.collection('welcome_images').snapshots() : null,
+    stream: _stream,
     builder: (context, snapshot) {
       final images = snapshot.hasData ? _images(snapshot.data!) : <String>[];
       final items = images.isEmpty ? const ['assets/images/KhankahSarif.jpg'] : images;
@@ -961,17 +996,24 @@ class _WelcomeImageCarouselState extends State<WelcomeImageCarousel> {
       return Image.network(
         image,
         fit: BoxFit.cover,
+        webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
             wasSynchronouslyLoaded || frame != null
                 ? child
                 : Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
-        errorBuilder: (_, __, ___) => Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
+        errorBuilder: (_, error, __) {
+          debugPrint('Welcome image failed: $image -> $error');
+          return Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover);
+        },
       );
     }
     return FutureBuilder<String>(
       future: FirebaseStorage.instance.refFromURL(image).getDownloadURL(),
       builder: (_, snapshot) => snapshot.hasData
-          ? Image.network(snapshot.data!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover))
+          ? Image.network(snapshot.data!, fit: BoxFit.cover, webHtmlElementStrategy: WebHtmlElementStrategy.fallback, errorBuilder: (_, error, __) {
+              debugPrint('Welcome image failed: $image -> $error');
+              return Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover);
+            })
           : Image.asset('assets/images/KhankahSarif.jpg', fit: BoxFit.cover),
     );
   }
